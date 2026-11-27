@@ -1,0 +1,6 @@
+{
+  "name": "AdLead CRM - Prospecção WhatsApp & Biblioteca de Anúncios",
+  "description": "CRM de prospecção inteligente que analisa e importa dados da biblioteca de anúncios da Meta, captura contatos de seguidores do Instagram e gerencia disparos personalizados no WhatsApp.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
