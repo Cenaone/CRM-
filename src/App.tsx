@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { AuthPage } from './components/auth/AuthPage';
 import { UpdatePasswordModal } from './components/auth/UpdatePasswordModal';
+import { UsersView } from './components/UsersView';
 import { Header } from './components/Header';
 import { KanbanBoard } from './components/KanbanBoard';
 import { AdLibraryView } from './components/AdLibraryView';
@@ -209,6 +210,7 @@ function ProtectedCRM() {
 
       {/* Main App Body */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+        {currentTab === 'users' && <UsersView />}
         {currentTab === 'crm' && (
           <KanbanBoard
             leads={leads}
@@ -288,7 +290,7 @@ function ProtectedCRM() {
 }
 
 function AppContent() {
-  const { user, isLoading } = useAuth();
+  const { user, isLoading, authError, retryProfile, logout } = useAuth();
 
   if (isLoading) {
     return (
@@ -303,6 +305,8 @@ function AppContent() {
   if (!user) {
     return <AuthPage />;
   }
+
+  if (authError) return <div className="min-h-dvh bg-slate-950 text-slate-100 grid place-items-center p-4"><section className="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-6 space-y-4"><h1 className="text-xl font-bold">Não foi possível carregar sua conta</h1><p role="alert" className="text-sm text-slate-300">{authError}</p><div className="flex flex-wrap gap-3"><button onClick={retryProfile} className="rounded-lg bg-emerald-600 px-4 py-3">Tentar novamente</button><button onClick={logout} className="rounded-lg border border-slate-600 px-4 py-3">Sair da conta</button></div></section></div>;
 
   // Authenticated: render protected CRM + password recovery modal if triggered
   return (
