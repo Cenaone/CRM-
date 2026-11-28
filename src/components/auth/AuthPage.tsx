@@ -48,30 +48,24 @@ export const AuthPage: React.FC = () => {
 
     setIsLoading(true);
 
-    if (mode === 'signin') {
-      const res = await login(cleanEmail, password);
-      if (!res.success) {
-        setErrorMessage(res.error || 'Credenciais inválidas.');
+    try {
+      if (mode === 'signin') {
+        const res = await login(cleanEmail, password);
+        if (!res.success) setErrorMessage(res.error || 'Não foi possível entrar.');
+      } else {
+        const res = await signUp(cleanEmail, password, fullName);
+        if (!res.success) setErrorMessage(res.error || 'Não foi possível cadastrar.');
+        else if (res.message) setInfoMessage(res.message);
       }
-    } else {
-      const res = await signUp(cleanEmail, password, fullName);
-      if (!res.success) {
-        setErrorMessage(res.error || 'Erro ao realizar cadastro.');
-      } else if (res.message) {
-        setInfoMessage(res.message);
-      }
-    }
-
-    setIsLoading(false);
+    } catch { setErrorMessage('Não foi possível conectar. Tente novamente.'); }
+    finally { setIsLoading(false); }
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col justify-center py-12 px-4 sm:px-6 lg:px-8 relative overflow-hidden">
-      {/* Background Glow Accents */}
-      <div className="absolute top-1/4 left-1/2 -translate-x-1/2 -translate-y-1/2 w-96 h-96 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
-      <div className="absolute bottom-10 right-10 w-80 h-80 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none" />
+    <div className="min-h-[100dvh] w-full bg-slate-950 text-slate-100 flex flex-col justify-center py-6 sm:py-12 px-4 sm:px-6 lg:px-8 relative overflow-x-hidden overflow-y-auto">
+      <div className="fixed inset-0 pointer-events-none overflow-hidden" aria-hidden="true"><div className="absolute top-1/4 left-1/2 -translate-x-1/2 w-72 h-72 sm:w-96 sm:h-96 bg-emerald-500/10 rounded-full blur-3xl" /><div className="absolute bottom-10 right-4 w-64 h-64 bg-indigo-500/10 rounded-full blur-3xl" /></div>
 
-      <div className="max-w-md w-full mx-auto space-y-6 relative z-10">
+      <div className="max-w-md w-full mx-auto my-auto space-y-6 relative z-10">
         {/* Logo and Brand Title */}
         <div className="text-center space-y-2">
           <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-gradient-to-tr from-emerald-500 via-teal-500 to-indigo-600 p-[1px] shadow-xl shadow-emerald-950/50 mb-2">
