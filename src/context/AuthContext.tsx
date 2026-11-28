@@ -28,7 +28,8 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 const configurationError = 'O acesso está indisponível. A conexão segura com o banco precisa ser configurada.';
 const connectionError = 'Não foi possível conectar ao serviço de contas. Tente novamente em instantes.';
-function authMessage(error: { status?: number; code?: string; message?: string }, signup = false) {
+export function authMessage(error: { status?: number; code?: string; message?: string }, signup = false) {
+  if (error.code === 'invalid_api_key' || /invalid api key|no api key/i.test(error.message || '')) return 'A conexão com o banco está com uma chave pública inválida. Contate o administrador.';
   if (!error.status || error.status >= 500) return connectionError;
   if (error.status === 429) return 'Muitas tentativas. Aguarde um pouco e tente novamente.';
   if (error.code === 'email_not_confirmed') return 'Confirme seu e-mail antes de entrar. Verifique também a caixa de spam.';
