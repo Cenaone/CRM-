@@ -149,6 +149,8 @@ describe('4. Real Meta Ad Library Search (Apify + Meta Ad Library API)', () => {
     );
 
     assert.ok(calledUrl.includes('api.apify.com/v2/actors/apify~facebook-ads-scraper'));
+    assert.equal(new URL(calledUrl).searchParams.get('maxTotalChargeUsd'), '0.10');
+    assert.equal(new URL(calledUrl).searchParams.get('maxItems'), '50');
     assert.strictEqual(result.provider, 'apify');
     assert.strictEqual(result.count, 1);
     assert.strictEqual(result.data[0].brandName, 'Clínica Sorriso Real');
@@ -358,6 +360,7 @@ describe('6. Express API Routes End-to-End', () => {
         GEMINI_API_KEY: 'test-gemini-key',
       },
       aiClient: fakeAiClient,
+      verifyAccessToken: async token => token === 'valid-test-session' ? { id: 'verified-user' } : null,
     });
 
     await withServer(app, async (baseUrl) => {
@@ -374,7 +377,7 @@ describe('6. Express API Routes End-to-End', () => {
       // 2. /api/analyze-ad uses gemini-2.5-flash
       const analyzeRes = await fetch(`${baseUrl}/api/analyze-ad`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer valid-test-session' },
         body: JSON.stringify({
           brandName: 'Marca Real',
           rawText: 'Consultoria comercial para empresas B2B.',
@@ -389,7 +392,7 @@ describe('6. Express API Routes End-to-End', () => {
       // 3. /api/generate-whatsapp-pitch uses gemini-2.5-flash
       const pitchRes = await fetch(`${baseUrl}/api/generate-whatsapp-pitch`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer valid-test-session' },
         body: JSON.stringify({ contactName: 'Ana', companyName: 'Marca Real' }),
       });
       assert.strictEqual(pitchRes.status, 200);
@@ -400,7 +403,7 @@ describe('6. Express API Routes End-to-End', () => {
       // 4. /api/meta-ads/search returns 503 instead of fake ads when unconfigured
       const metaRes = await fetch(`${baseUrl}/api/meta-ads/search`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer valid-test-session' },
         body: JSON.stringify({ query: 'odontologia' }),
       });
       assert.strictEqual(metaRes.status, 503);
@@ -410,7 +413,7 @@ describe('6. Express API Routes End-to-End', () => {
       // 5. /api/search-instagram-profile returns 503 instead of fake profile when unconfigured
       const igProfileRes = await fetch(`${baseUrl}/api/search-instagram-profile`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer valid-test-session' },
         body: JSON.stringify({ query: '@marca_real' }),
       });
       assert.strictEqual(igProfileRes.status, 503);
@@ -420,7 +423,7 @@ describe('6. Express API Routes End-to-End', () => {
       // 6. /api/extract-instagram-followers returns 503 instead of fake followers when unconfigured
       const igFollowersRes = await fetch(`${baseUrl}/api/extract-instagram-followers`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer valid-test-session' },
         body: JSON.stringify({ handle: '@marca_real', count: 5 }),
       });
       assert.strictEqual(igFollowersRes.status, 503);
