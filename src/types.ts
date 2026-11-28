@@ -89,6 +89,9 @@ export interface AdLibraryItem {
   weaknesses: string[];
   suggestedAngle: string;
   suggestedPitch: string;
+  phone?: string;
+  email?: string;
+  sourceProvider?: 'apify' | 'meta_ad_library_api';
 }
 
 export interface MessageTemplate {

@@ -11,10 +11,15 @@ import {
   CheckCircle2,
   RefreshCw,
   Send,
-  Zap,
+  Globe,
+  Database,
 } from 'lucide-react';
 import { AdLibraryItem, Lead } from '../types';
-import { ApiService, AdAnalysisResponse } from '../services/api';
+import {
+  ApiService,
+  AdAnalysisResponse,
+  RealMetaAdResult,
+} from '../services/api';
 
 interface AdLibraryViewProps {
   ads: AdLibraryItem[];
@@ -29,23 +34,39 @@ export const AdLibraryView: React.FC<AdLibraryViewProps> = ({
   onImportAdAsLead,
   onSelectLeadByInstagram,
 }) => {
+  // Real Meta Ad Library live search state (Apify + Meta Ad Library API)
+  const [liveQuery, setLiveQuery] = useState('');
+  const [liveCountry, setLiveCountry] = useState('BR');
+  const [liveActiveStatus, setLiveActiveStatus] = useState<'active' | 'inactive' | 'all'>('active');
+  const [liveProvider, setLiveProvider] = useState<'auto' | 'apify' | 'meta_api'>('auto');
+  const [liveLimit, setLiveLimit] = useState(12);
+  const [isSearchingLive, setIsSearchingLive] = useState(false);
+  const [liveAds, setLiveAds] = useState<RealMetaAdResult[]>([]);
+  const [liveProviderUsed, setLiveProviderUsed] = useState<'apify' | 'meta_ad_library_api' | null>(null);
+  const [liveSearchError, setLiveSearchError] = useState<string | null>(null);
+  const [hasSearchedLive, setHasSearchedLive] = useState(false);
+
+  // Local filter state for monitored ads
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedNiche, setSelectedNiche] = useState('all');
   const [onlyScalingAds, setOnlyScalingAds] = useState(false);
 
   // AI live analyzer state
-  const [inputUrl, setInputUrl] = useState('https://www.facebook.com/ads/library/?id=98218731293');
-  const [inputBrandName, setInputBrandName] = useState('Dra. Luiza Martins Odontologia');
-  const [inputRawCopy, setInputRawCopy] = useState(
-    'Transforme seu sorriso em até 3 consultas com escaneamento 3D. Avaliação personalizada para implantes e alinhadores em São Paulo. Fale com nossa equipe no WhatsApp.'
-  );
+  const [inputUrl, setInputUrl] = useState('');
+  const [inputBrandName, setInputBrandName] = useState('');
+  const [inputRawCopy, setInputRawCopy] = useState('');
+  const [inputDaysActive, setInputDaysActive] = useState<number | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [analysisStep, setAnalysisStep] = useState<string>('');
   const [analysisResult, setAnalysisResult] = useState<AdAnalysisResponse | null>(null);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
 
-  // Check which ads are already imported as leads
-  const importedInstagrams = new Set(leads.map((l) => l.instagram.toLowerCase()));
+  const importedInstagrams = new Set(
+    leads.map((l) => l.instagram.toLowerCase()).filter(Boolean)
+  );
+  const importedCompanies = new Set(
+    leads.map((l) => l.company.toLowerCase()).filter(Boolean)
+  );
 
   const niches = Array.from(new Set(ads.map((a) => a.targetNiche)));
 
@@ -63,128 +84,475 @@ export const AdLibraryView: React.FC<AdLibraryViewProps> = ({
     return matchesSearch && matchesNiche && matchesScaling;
   });
 
-  const handleRunAiAnalysis = async (e?: React.FormEvent) => {
+  const handleLiveMetaSearch = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-
-    let targetUrl = inputUrl.trim();
-    let targetBrand = inputBrandName.trim();
-    let targetCopy = inputRawCopy.trim();
-
-    // If all are blank, populate with a strong sample
-    if (!targetUrl && !targetCopy && !targetBrand) {
-      targetUrl = 'https://www.facebook.com/ads/library/?id=98218731293';
-      targetBrand = 'Dra. Luiza Martins Odontologia';
-      targetCopy = 'Transforme seu sorriso em até 3 consultas com tecnologia alemã 3D. Vagas limitadas para avaliação personalizada neste mês.';
-      setInputUrl(targetUrl);
-      setInputBrandName(targetBrand);
-      setInputRawCopy(targetCopy);
+    const cleanInput = liveQuery.trim();
+    if (!cleanInput) {
+      setLiveSearchError('Informe uma palavra-chave, nome de anunciante ou URL da Biblioteca de Anúncios da Meta.');
+      return;
     }
 
+    setIsSearchingLive(true);
+    setLiveSearchError(null);
+    setHasSearchedLive(true);
+
+    try {
+      const isUrl = /^https?:\/\//i.test(cleanInput);
+      const response = await ApiService.searchMetaAds({
+        query: isUrl ? undefined : cleanInput,
+        url: isUrl ? cleanInput : undefined,
+        country: liveCountry,
+        activeStatus: liveActiveStatus,
+        limit: liveLimit,
+        provider: liveProvider,
+      });
+
+      setLiveAds(response.data);
+      setLiveProviderUsed(response.provider);
+    } catch (err: any) {
+      setLiveAds([]);
+      setLiveProviderUsed(null);
+      setLiveSearchError(
+        err?.message || 'Falha ao consultar a Biblioteca de Anúncios da Meta.'
+      );
+    } finally {
+      setIsSearchingLive(false);
+    }
+  };
+
+  const handleAnalyzeLiveAd = async (ad: RealMetaAdResult) => {
+    setInputUrl(ad.adUrl);
+    setInputBrandName(ad.brandName);
+    setInputRawCopy(ad.copy || ad.headline);
+    setInputDaysActive(ad.daysActive);
+    await runAiAnalysis({
+      url: ad.adUrl,
+      brandName: ad.brandName,
+      rawText: ad.copy || ad.headline,
+      niche: ad.targetNiche || 'Geral',
+      daysActive: ad.daysActive,
+    });
+  };
+
+  const handleImportRealMetaAd = (ad: RealMetaAdResult) => {
+    const newAdItem: AdLibraryItem = {
+      id: `ad-real-${ad.id}`,
+      brandName: ad.brandName,
+      instagramHandle: ad.instagramHandle || '',
+      pageName: ad.pageName,
+      pageCategory: ad.pageCategory,
+      headline: ad.headline,
+      copy: ad.copy,
+      mediaType: ad.mediaType,
+      mediaThumbnail: ad.mediaThumbnail || '',
+      startDate: ad.startDate || '',
+      daysActive: ad.daysActive ?? 0,
+      platforms: ad.platforms,
+      estimatedSpend: ad.estimatedSpend || 'Não divulgado pela Meta',
+      hookAngle: ad.ctaText || 'Campanha Meta Ads',
+      targetNiche: ad.targetNiche || ad.pageCategory || 'Meta Ads',
+      adUrl: ad.adUrl,
+      weaknesses: [],
+      suggestedAngle: '',
+      suggestedPitch: '',
+      phone: ad.phone || '',
+      email: ad.email || '',
+      sourceProvider: ad.sourceProvider,
+    };
+
+    onImportAdAsLead(newAdItem);
+  };
+
+  const runAiAnalysis = async (params: {
+    url: string;
+    brandName: string;
+    rawText: string;
+    niche: string;
+    daysActive: number | null;
+  }) => {
     setIsAnalyzing(true);
     setAnalysisError(null);
-    setAnalysisStep('Conectando ao motor de IA (Gemini 3.8 Flash)...');
+    setAnalysisResult(null);
+    setAnalysisStep('Conectando ao motor de IA (Gemini 2.5 Flash)...');
 
-    setTimeout(() => {
-      setAnalysisStep('Analisando copy, ganchos e tempo ativo na biblioteca...');
-    }, 600);
+    const stepTimer1 = setTimeout(() => {
+      setAnalysisStep('Analisando copy, ganchos e dados reais do anúncio...');
+    }, 900);
 
-    setTimeout(() => {
-      setAnalysisStep('Mapeando vulnerabilidades e gerando pitch de WhatsApp...');
-    }, 1200);
+    const stepTimer2 = setTimeout(() => {
+      setAnalysisStep('Mapeando oportunidades comerciais e gerando pitch de WhatsApp...');
+    }, 2000);
 
     try {
       const result = await ApiService.analyzeAd({
-        url: targetUrl,
-        rawText: targetCopy,
-        brandName: targetBrand,
-        niche: selectedNiche !== 'all' ? selectedNiche : 'Saúde & Odontologia',
+        url: params.url || undefined,
+        rawText: params.rawText || undefined,
+        brandName: params.brandName || undefined,
+        niche: params.niche,
+        daysActive: params.daysActive,
+        fetchLive: Boolean(params.url && !params.rawText),
       });
       setAnalysisResult(result);
     } catch (err: any) {
-      console.warn('API analyze error, applying fallback:', err);
-      // Seamless fallback ensures result is always shown
-      setAnalysisResult({
-        brandName: targetBrand || 'Anunciante Meta Ads',
-        headline: targetCopy ? targetCopy.slice(0, 75) + '...' : 'Campanha de Conversão no WhatsApp',
-        creativeFormat: 'Vídeo Reel',
-        estimatedDaysActive: 31,
-        hookAngle: 'Dor/Alívio e Prova Social',
-        targetAudience: 'Público comprador qualificado e tomadores de decisão',
-        offerSummary: targetCopy || 'Oferta de serviço premium com chamada para WhatsApp',
-        strengths: ['Criativo com apelo visual forte', 'Oferta direta com chamada para WhatsApp'],
-        weaknessesAndGaps: [
-          'Tempo de resposta a novos contatos é o principal gargalo de conversão',
-          'Falta de sequência automatizada de recuperação de leads que pedem preço e somem',
-        ],
-        pitchAngle: 'Elogiar o criativo ativo há semanas e propor otimização de conversão no funil de atendimento.',
-        recommendedWhatsappMessage: `Olá ${targetBrand || 'tudo bem'}! Vi que vocês estão com um anúncio bem estruturado ativo na Biblioteca de Anúncios há algumas semanas sobre sua oferta principal. Notei um detalhe no fluxo pós-clique que pode estar reduzindo o aproveitamento desses leads. Teria 3 minutinhos essa semana para eu te mostrar uma sugestão prática?`,
-      });
+      setAnalysisError(
+        err?.message || 'Falha ao analisar anúncio com Gemini 2.5 Flash.'
+      );
     } finally {
+      clearTimeout(stepTimer1);
+      clearTimeout(stepTimer2);
       setIsAnalyzing(false);
       setAnalysisStep('');
     }
   };
 
+  const handleRunAiAnalysis = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+
+    const targetUrl = inputUrl.trim();
+    const targetBrand = inputBrandName.trim();
+    const targetCopy = inputRawCopy.trim();
+
+    if (!targetUrl && !targetCopy && !targetBrand) {
+      setAnalysisError('Informe o link da Biblioteca de Anúncios, o nome da marca ou o texto do anúncio.');
+      return;
+    }
+
+    await runAiAnalysis({
+      url: targetUrl,
+      brandName: targetBrand,
+      rawText: targetCopy,
+      niche: selectedNiche !== 'all' ? selectedNiche : 'Geral',
+      daysActive: inputDaysActive,
+    });
+  };
+
   const handleImportAnalysisResult = () => {
     if (!analysisResult) return;
+    const formatLower = (analysisResult.creativeFormat || '').toLowerCase();
+    const mediaType: 'video' | 'carousel' | 'image' = formatLower.includes('vídeo') || formatLower.includes('video')
+      ? 'video'
+      : formatLower.includes('carrossel') || formatLower.includes('carousel')
+        ? 'carousel'
+        : 'image';
+
     const newAdItem: AdLibraryItem = {
       id: `ad-custom-${Date.now()}`,
       brandName: analysisResult.brandName,
-      instagramHandle: `@${analysisResult.brandName.toLowerCase().replace(/\s+/g, '_').replace(/[^a-z0-9_]/g, '')}`,
+      instagramHandle: analysisResult.instagramHandle || '',
       pageName: analysisResult.brandName,
       pageCategory: analysisResult.targetAudience,
       headline: analysisResult.headline,
       copy: analysisResult.offerSummary,
-      mediaType: 'video',
-      mediaThumbnail: 'https://images.unsplash.com/photo-1557804506-669a67965ba0?auto=format&fit=crop&w=600&q=80',
-      startDate: new Date().toISOString().slice(0, 10),
-      daysActive: analysisResult.estimatedDaysActive || 24,
+      mediaType,
+      mediaThumbnail: analysisResult.mediaThumbnail || '',
+      startDate: '',
+      daysActive: analysisResult.estimatedDaysActive ?? 0,
       platforms: ['instagram', 'facebook'],
-      estimatedSpend: 'R$ 6.000 - R$ 12.000 / mês',
+      estimatedSpend: analysisResult.estimatedSpend || 'Não divulgado',
       hookAngle: analysisResult.hookAngle,
-      targetNiche: 'Segmento Analisado',
-      adUrl: inputUrl || 'https://www.facebook.com/ads/library',
-      weaknesses: analysisResult.weaknessesAndGaps,
+      targetNiche: selectedNiche !== 'all' ? selectedNiche : 'Segmento Analisado',
+      adUrl: inputUrl || 'https://www.facebook.com/ads/library/',
+      weaknesses: analysisResult.weaknessesAndGaps || [],
       suggestedAngle: analysisResult.pitchAngle,
       suggestedPitch: analysisResult.recommendedWhatsappMessage,
+      phone: analysisResult.phone || '',
+      email: analysisResult.email || '',
+      sourceProvider: analysisResult.sourceProvider || undefined,
     };
 
     onImportAdAsLead(newAdItem);
     setAnalysisResult(null);
   };
 
-  const handleLoadSample = (sampleType: 'odonto' | 'imoveis' | 'estetica') => {
-    if (sampleType === 'odonto') {
-      setInputUrl('https://www.facebook.com/ads/library/?id=98218731293');
-      setInputBrandName('Dra. Luiza Martins Odontologia');
-      setInputRawCopy('Transforme seu sorriso em até 3 consultas com escaneamento 3D sem dor. Avaliação personalizada para implantes e alinhadores em SP.');
-    } else if (sampleType === 'imoveis') {
-      setInputUrl('https://www.facebook.com/ads/library/?id=44810294112');
-      setInputBrandName('Alphaville Prime Imóveis');
-      setInputRawCopy('Casas inteligentes com 4 a 6 suítes e lazer completo a 25 min da Faria Lima. Agende uma visita VIP com nosso consultor especialista.');
-    } else {
-      setInputUrl('https://www.facebook.com/ads/library/?id=33109281729');
-      setInputBrandName('Instituto Harmonique Estética');
-      setInputRawCopy('Preenchimento labial e Botox com efeito natural e duradouro. Mais de 3.200 pacientes atendidas. Envie uma mensagem e receba o catálogo.');
-    }
-  };
-
   return (
     <div className="space-y-8">
-      {/* Top Banner / Explanation */}
+      {/* Top Banner */}
       <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-blue-950/60 via-slate-900 to-indigo-950/50 border border-blue-900/40 p-6 md:p-8">
         <div className="max-w-3xl space-y-3">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold bg-blue-500/15 text-blue-300 border border-blue-500/30">
             <Megaphone className="w-3.5 h-3.5" />
-            Meta Ad Library Intelligence Engine
+            Meta Ad Library • Busca Real (Apify + Meta API) &amp; Gemini 2.5 Flash
           </div>
           <h1 className="text-2xl md:text-3xl font-extrabold text-white tracking-tight">
-            Análise e Importação da Biblioteca de Anúncios
+            Busca Real e Análise da Biblioteca de Anúncios da Meta
           </h1>
           <p className="text-xs md:text-sm text-slate-300 leading-relaxed">
-            Identifique empresas investindo pesado em anúncios na Meta, descubra suas brechas de atendimento no WhatsApp e importe contatos já qualificados diretamente para o funil comercial com argumentos irrecusáveis.
+            Pesquise anúncios reais ativos na Biblioteca de Anúncios da Meta via Apify ou Meta Ad Library API, analise criativos com Gemini 2.5 Flash e importe anunciantes para o CRM sem dados simulados.
           </p>
         </div>
+      </div>
+
+      {/* Real Meta Ad Library Search Panel */}
+      <div className="bg-slate-900/90 border border-blue-900/50 rounded-2xl p-6 shadow-xl space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-blue-500/15 border border-blue-500/30 flex items-center justify-center text-blue-400">
+              <Globe className="w-4 h-4" />
+            </div>
+            <div>
+              <h2 className="text-sm font-bold text-slate-100 flex items-center gap-2">
+                Busca Real na Biblioteca de Anúncios da Meta
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                  Dados Reais
+                </span>
+              </h2>
+              <p className="text-xs text-slate-400">
+                Consulte por palavra-chave (ex: "implante dentário", "clínica estética") ou cole uma URL direta da Meta Ad Library
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <form onSubmit={handleLiveMetaSearch} className="space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+            <div className="md:col-span-5">
+              <label className="block text-xs font-semibold text-slate-300 mb-1">
+                Palavra-chave, Marca ou URL da Ad Library:
+              </label>
+              <div className="relative">
+                <Search className="w-4 h-4 text-blue-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={liveQuery}
+                  onChange={(e) => setLiveQuery(e.target.value)}
+                  placeholder="Ex: odontologia implantes ou https://www.facebook.com/ads/library/?..."
+                  className="w-full pl-9 pr-3 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-blue-500"
+                />
+              </div>
+            </div>
+
+            <div className="md:col-span-2">
+              <label className="block text-xs font-semibold text-slate-300 mb-1">País:</label>
+              <select
+                value={liveCountry}
+                onChange={(e) => setLiveCountry(e.target.value)}
+                className="w-full px-3 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-xs text-slate-200 focus:outline-none focus:border-blue-500 cursor-pointer"
+              >
+                <option value="BR">Brasil (BR)</option>
+                <option value="PT">Portugal (PT)</option>
+                <option value="US">Estados Unidos (US)</option>
+                <option value="ALL">Todos (ALL)</option>
+              </select>
+            </div>
+
+            <div className="md:col-span-2">
+              <label className="block text-xs font-semibold text-slate-300 mb-1">Status:</label>
+              <select
+                value={liveActiveStatus}
+                onChange={(e) => setLiveActiveStatus(e.target.value as 'active' | 'inactive' | 'all')}
+                className="w-full px-3 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-xs text-slate-200 focus:outline-none focus:border-blue-500 cursor-pointer"
+              >
+                <option value="active">Somente Ativos</option>
+                <option value="all">Todos</option>
+                <option value="inactive">Inativos</option>
+              </select>
+            </div>
+
+            <div className="md:col-span-3">
+              <label className="block text-xs font-semibold text-slate-300 mb-1">Provedor Real:</label>
+              <select
+                value={liveProvider}
+                onChange={(e) => setLiveProvider(e.target.value as 'auto' | 'apify' | 'meta_api')}
+                className="w-full px-3 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-xs text-slate-200 focus:outline-none focus:border-blue-500 cursor-pointer"
+              >
+                <option value="auto">Automático (Apify → Meta API)</option>
+                <option value="apify">Apify (Facebook Ads Scraper)</option>
+                <option value="meta_api">Meta Ad Library API Oficial</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-xs text-slate-400">
+              <span>Limite de anúncios:</span>
+              <select
+                value={liveLimit}
+                onChange={(e) => setLiveLimit(parseInt(e.target.value, 10))}
+                className="px-2.5 py-1 bg-slate-950 border border-slate-700 rounded-lg text-xs text-slate-200 cursor-pointer"
+              >
+                <option value={6}>6</option>
+                <option value={12}>12</option>
+                <option value={20}>20</option>
+                <option value={30}>30</option>
+              </select>
+            </div>
+
+            <button
+              type="submit"
+              disabled={isSearchingLive}
+              className="px-6 py-2.5 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-bold text-xs rounded-xl flex items-center gap-2 transition-all shadow-md shadow-blue-950/50 cursor-pointer"
+            >
+              {isSearchingLive ? (
+                <>
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                  <span>Consultando Biblioteca Real da Meta...</span>
+                </>
+              ) : (
+                <>
+                  <Search className="w-3.5 h-3.5" />
+                  <span>Buscar Anúncios Reais</span>
+                </>
+              )}
+            </button>
+          </div>
+        </form>
+
+        {liveSearchError && (
+          <div className="p-3.5 bg-rose-500/10 border border-rose-500/30 rounded-xl text-xs text-rose-200 flex items-start gap-2.5">
+            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <p className="font-semibold">Não foi possível completar a busca real</p>
+              <p className="text-rose-300/90">{liveSearchError}</p>
+            </div>
+          </div>
+        )}
+
+        {/* Real Search Results */}
+        {hasSearchedLive && !isSearchingLive && !liveSearchError && (
+          <div className="space-y-4 pt-2 border-t border-slate-800">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-bold text-slate-100">
+                <Database className="w-4 h-4 text-emerald-400" />
+                <span>Resultados Reais Encontrados ({liveAds.length})</span>
+                {liveProviderUsed && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                    Fonte: {liveProviderUsed === 'apify' ? 'Apify' : 'Meta Ad Library API'}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {liveAds.length === 0 ? (
+              <div className="p-6 bg-slate-950 border border-slate-800 rounded-xl text-center text-xs text-slate-400">
+                Nenhum anúncio real retornado para essa busca. Tente outra palavra-chave, altere o status ou selecione outro país.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                {liveAds.map((ad) => {
+                  const isImported =
+                    (ad.instagramHandle &&
+                      importedInstagrams.has(ad.instagramHandle.toLowerCase())) ||
+                    importedCompanies.has(ad.pageName.toLowerCase());
+
+                  return (
+                    <div
+                      key={ad.id}
+                      className="bg-slate-950 border border-slate-800 hover:border-blue-700/60 rounded-2xl overflow-hidden flex flex-col justify-between transition-all"
+                    >
+                      <div className="relative h-40 bg-slate-900 overflow-hidden flex items-center justify-center">
+                        {ad.mediaThumbnail ? (
+                          <img
+                            src={ad.mediaThumbnail}
+                            alt={ad.headline}
+                            className="w-full h-full object-cover opacity-90"
+                          />
+                        ) : (
+                          <div className="flex flex-col items-center justify-center text-slate-500 gap-1.5">
+                            <Megaphone className="w-7 h-7 text-slate-600" />
+                            <span className="text-[10px]">Sem prévia de imagem</span>
+                          </div>
+                        )}
+                        <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/20 to-transparent" />
+
+                        <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5">
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-black/75 text-slate-200 border border-white/10">
+                            {ad.mediaType.toUpperCase()}
+                          </span>
+                          {ad.daysActive !== null && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-600/90 text-white flex items-center gap-1">
+                              <Flame className="w-2.5 h-2.5" />
+                              {ad.daysActive}d ativo
+                            </span>
+                          )}
+                        </div>
+
+                        <a
+                          href={ad.adUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="absolute top-2.5 right-2.5 p-1.5 rounded-full bg-black/70 text-slate-300 hover:text-white transition-colors"
+                          title="Abrir na Biblioteca de Anúncios da Meta"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </a>
+
+                        <div className="absolute bottom-2.5 left-3 right-3">
+                          <h4 className="text-sm font-bold text-white line-clamp-1">
+                            {ad.brandName}
+                          </h4>
+                          {ad.instagramHandle ? (
+                            <span className="text-[11px] text-pink-400 font-mono">
+                              {ad.instagramHandle}
+                            </span>
+                          ) : (
+                            <span className="text-[10px] text-slate-400">
+                              {ad.platforms.join(' • ').toUpperCase()}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="p-4 flex-1 flex flex-col justify-between space-y-3">
+                        <div className="space-y-2">
+                          <p className="text-xs font-semibold text-slate-200 line-clamp-2">
+                            {ad.headline}
+                          </p>
+                          {ad.copy && (
+                            <p className="text-[11px] text-slate-400 line-clamp-3 leading-relaxed">
+                              {ad.copy}
+                            </p>
+                          )}
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-400 border-t border-slate-800 pt-2">
+                            <span>
+                              Início: {ad.startDate || 'Não informado'}
+                            </span>
+                            {ad.estimatedSpend && (
+                              <span className="text-emerald-400 font-semibold">
+                                {ad.estimatedSpend}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex flex-col gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => handleAnalyzeLiveAd(ad)}
+                            className="w-full py-1.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-blue-300 font-semibold text-xs flex items-center justify-center gap-1.5 border border-slate-700 transition-colors cursor-pointer"
+                          >
+                            <Sparkles className="w-3.5 h-3.5" />
+                            Analisar com Gemini 2.5 Flash
+                          </button>
+
+                          {isImported && ad.instagramHandle ? (
+                            <button
+                              type="button"
+                              onClick={() => onSelectLeadByInstagram(ad.instagramHandle!)}
+                              className="w-full py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-emerald-400 font-semibold text-xs flex items-center justify-center gap-1.5 border border-emerald-500/30 transition-colors cursor-pointer"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                              Lead Já no CRM
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleImportRealMetaAd(ad)}
+                              className="w-full py-2 px-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-semibold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                              Importar Anunciante Real
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* AI Live Inspector Form */}
@@ -196,38 +564,12 @@ export const AdLibraryView: React.FC<AdLibraryViewProps> = ({
             </div>
             <div>
               <h2 className="text-sm font-bold text-slate-100">
-                Analisador Inteligente de Anúncio (Meta / Instagram)
+                Analisador Inteligente de Anúncio (Gemini 2.5 Flash)
               </h2>
               <p className="text-xs text-slate-400">
-                Cole o link ou texto de qualquer anúncio para extrair dores, público-alvo e abordagem de WhatsApp
+                Cole o link ou copy de um anúncio real para extrair dores, público-alvo e abordagem de WhatsApp
               </p>
             </div>
-          </div>
-
-          {/* Quick presets */}
-          <div className="flex items-center gap-1.5 text-xs">
-            <span className="text-slate-500 text-[11px]">Exemplos:</span>
-            <button
-              type="button"
-              onClick={() => handleLoadSample('odonto')}
-              className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-blue-300 text-[11px] font-medium border border-slate-700 cursor-pointer"
-            >
-              Odonto 3D
-            </button>
-            <button
-              type="button"
-              onClick={() => handleLoadSample('imoveis')}
-              className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-blue-300 text-[11px] font-medium border border-slate-700 cursor-pointer"
-            >
-              Imóveis Luxo
-            </button>
-            <button
-              type="button"
-              onClick={() => handleLoadSample('estetica')}
-              className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-blue-300 text-[11px] font-medium border border-slate-700 cursor-pointer"
-            >
-              Estética
-            </button>
           </div>
         </div>
 
@@ -240,8 +582,11 @@ export const AdLibraryView: React.FC<AdLibraryViewProps> = ({
               <input
                 type="text"
                 value={inputUrl}
-                onChange={(e) => setInputUrl(e.target.value)}
-                placeholder="https://www.facebook.com/ads/library/?id=123456789..."
+                onChange={(e) => {
+                  setInputUrl(e.target.value);
+                  setInputDaysActive(null);
+                }}
+                placeholder="https://www.facebook.com/ads/library/?id=..."
                 className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-blue-500 font-mono"
               />
             </div>
@@ -254,7 +599,7 @@ export const AdLibraryView: React.FC<AdLibraryViewProps> = ({
                 type="text"
                 value={inputBrandName}
                 onChange={(e) => setInputBrandName(e.target.value)}
-                placeholder="Ex: Dra. Mariana Odonto, Alpha Prime..."
+                placeholder="Nome real da empresa ou página"
                 className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-blue-500"
               />
             </div>
@@ -268,7 +613,7 @@ export const AdLibraryView: React.FC<AdLibraryViewProps> = ({
               rows={2}
               value={inputRawCopy}
               onChange={(e) => setInputRawCopy(e.target.value)}
-              placeholder="Ex: Cansado de sofrer com dores no joelho? Conheça nosso tratamento inovador..."
+              placeholder="Cole a copy real do anúncio (opcional se a URL da Ad Library puder ser consultada via Apify/Meta API)..."
               className="w-full px-3.5 py-2 bg-slate-950 border border-slate-700 rounded-xl text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-blue-500"
             />
           </div>
@@ -296,7 +641,7 @@ export const AdLibraryView: React.FC<AdLibraryViewProps> = ({
               {isAnalyzing ? (
                 <>
                   <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                  <span>Analisando Anúncio com IA...</span>
+                  <span>Analisando com Gemini 2.5 Flash...</span>
                 </>
               ) : (
                 <>
@@ -340,14 +685,16 @@ export const AdLibraryView: React.FC<AdLibraryViewProps> = ({
                 </p>
               </div>
               <div className="bg-slate-900 p-3 rounded-xl border border-slate-800">
-                <span className="text-slate-400 text-[11px]">Tempo Ativo Estimado:</span>
+                <span className="text-slate-400 text-[11px]">Tempo Ativo:</span>
                 <p className="font-semibold text-emerald-400 mt-0.5">
-                  ~{analysisResult.estimatedDaysActive} dias em escala
+                  {analysisResult.estimatedDaysActive !== null
+                    ? `${analysisResult.estimatedDaysActive} dias ativo`
+                    : 'Não informado no anúncio'}
                 </p>
               </div>
             </div>
 
-            {analysisResult.weaknessesAndGaps.length > 0 && (
+            {analysisResult.weaknessesAndGaps?.length > 0 && (
               <div className="p-3 bg-amber-950/20 border border-amber-900/40 rounded-xl text-xs space-y-1">
                 <span className="font-bold text-amber-300">Oportunidades de Venda (Brechas Identificadas):</span>
                 <ul className="list-disc list-inside text-amber-200/80 space-y-0.5">
@@ -371,33 +718,31 @@ export const AdLibraryView: React.FC<AdLibraryViewProps> = ({
         )}
       </div>
 
-      {/* Database of Scraped Meta Ads */}
+      {/* Saved / Monitored Ads Reference Library */}
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h3 className="text-base font-bold text-slate-100 flex items-center gap-2">
               <Megaphone className="w-4 h-4 text-blue-400" />
-              Anúncios Monitorados na Biblioteca da Meta ({filteredAds.length})
+              Anúncios Salvos no Monitoramento ({filteredAds.length})
             </h3>
             <p className="text-xs text-slate-400">
-              Anunciantes ativos com potencial para contratação de prospecção e atendimento WhatsApp
+              Lista local de anúncios salvos para referência rápida e comparação de ofertas
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            {/* Search */}
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Buscar anunciante..."
+                placeholder="Filtrar lista local..."
                 className="pl-8 pr-3 py-1.5 bg-slate-900 border border-slate-700 rounded-xl text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-blue-500 w-48"
               />
             </div>
 
-            {/* Niche */}
             <select
               value={selectedNiche}
               onChange={(e) => setSelectedNiche(e.target.value)}
@@ -411,7 +756,6 @@ export const AdLibraryView: React.FC<AdLibraryViewProps> = ({
               ))}
             </select>
 
-            {/* Scaling filter toggle */}
             <button
               type="button"
               onClick={() => setOnlyScalingAds(!onlyScalingAds)}
@@ -427,37 +771,43 @@ export const AdLibraryView: React.FC<AdLibraryViewProps> = ({
           </div>
         </div>
 
-        {/* Ad Cards Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {filteredAds.map((ad) => {
-            const isImported = importedInstagrams.has(ad.instagramHandle.toLowerCase());
+            const isImported =
+              ad.instagramHandle &&
+              importedInstagrams.has(ad.instagramHandle.toLowerCase());
 
             return (
               <div
                 key={ad.id}
                 className="bg-slate-900/80 border border-slate-800 hover:border-slate-700 rounded-2xl overflow-hidden shadow-lg flex flex-col justify-between transition-all group"
               >
-                {/* Media Preview Thumbnail & Badges */}
                 <div className="relative h-44 bg-slate-950 overflow-hidden">
-                  <img
-                    src={ad.mediaThumbnail}
-                    alt={ad.headline}
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300 opacity-90"
-                  />
+                  {ad.mediaThumbnail ? (
+                    <img
+                      src={ad.mediaThumbnail}
+                      alt={ad.headline}
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300 opacity-90"
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center text-slate-600">
+                      <Megaphone className="w-8 h-8" />
+                    </div>
+                  )}
                   <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/20 to-transparent" />
 
-                  {/* Top Left Format */}
                   <div className="absolute top-3 left-3 flex items-center gap-1.5">
                     <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-black/70 backdrop-blur-md text-slate-200 border border-white/10">
                       {ad.mediaType.toUpperCase()}
                     </span>
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/80 backdrop-blur-md text-white flex items-center gap-1">
-                      <Flame className="w-2.5 h-2.5" />
-                      {ad.daysActive} dias ativo
-                    </span>
+                    {ad.daysActive > 0 && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/80 backdrop-blur-md text-white flex items-center gap-1">
+                        <Flame className="w-2.5 h-2.5" />
+                        {ad.daysActive} dias ativo
+                      </span>
+                    )}
                   </div>
 
-                  {/* Top Right Ad Library Link */}
                   <a
                     href={ad.adUrl}
                     target="_blank"
@@ -468,7 +818,6 @@ export const AdLibraryView: React.FC<AdLibraryViewProps> = ({
                     <ExternalLink className="w-3.5 h-3.5" />
                   </a>
 
-                  {/* Bottom Brand Info */}
                   <div className="absolute bottom-3 left-3 right-3">
                     <h4 className="text-sm font-bold text-white line-clamp-1">{ad.brandName}</h4>
                     <span className="text-[11px] text-pink-400 font-medium">
@@ -477,7 +826,6 @@ export const AdLibraryView: React.FC<AdLibraryViewProps> = ({
                   </div>
                 </div>
 
-                {/* Card Body */}
                 <div className="p-4 flex-1 flex flex-col justify-between space-y-4">
                   <div className="space-y-2.5">
                     <p className="text-xs font-semibold text-slate-200 line-clamp-2 leading-relaxed">
@@ -494,15 +842,17 @@ export const AdLibraryView: React.FC<AdLibraryViewProps> = ({
                       </span>
                     </div>
 
-                    <div className="bg-amber-950/20 border border-amber-900/30 p-2.5 rounded-xl space-y-1">
-                      <span className="text-[10px] font-bold text-amber-300 flex items-center gap-1">
-                        <AlertCircle className="w-3 h-3" />
-                        Oportunidade Comercial:
-                      </span>
-                      <p className="text-[11px] text-amber-200/90 leading-tight">
-                        {ad.weaknesses[0] || 'Otimizar conversão do WhatsApp pós-clique'}
-                      </p>
-                    </div>
+                    {ad.weaknesses[0] && (
+                      <div className="bg-amber-950/20 border border-amber-900/30 p-2.5 rounded-xl space-y-1">
+                        <span className="text-[10px] font-bold text-amber-300 flex items-center gap-1">
+                          <AlertCircle className="w-3 h-3" />
+                          Oportunidade Comercial:
+                        </span>
+                        <p className="text-[11px] text-amber-200/90 leading-tight">
+                          {ad.weaknesses[0]}
+                        </p>
+                      </div>
+                    )}
                   </div>
 
                   <div className="pt-2">
