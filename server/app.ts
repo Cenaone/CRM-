@@ -94,6 +94,14 @@ function sendProviderError(res: Response, err: unknown, fallbackMessage: string)
   });
 }
 
+// Select one complete pair; never mix projects between frontend and API.
+export function resolveSupabaseConfig(env: Record<string, string | undefined>) {
+  if (env.VITE_SUPABASE_URL && env.VITE_SUPABASE_ANON_KEY) {
+    return { url: env.VITE_SUPABASE_URL.trim(), key: env.VITE_SUPABASE_ANON_KEY.trim() };
+  }
+  return { url: (env.SUPABASE_URL || '').trim(), key: (env.SUPABASE_ANON_KEY || '').trim() };
+}
+
 export function createApp(deps: AppDependencies = {}) {
   const env = deps.env || process.env;
   const fetchImpl = deps.fetchImpl || fetch;
@@ -115,9 +123,7 @@ export function createApp(deps: AppDependencies = {}) {
   }
 
   // Initialize Supabase Server Client only if real, valid credentials are provided
-  const rawSupabaseUrl = env.SUPABASE_URL || env.VITE_SUPABASE_URL || '';
-  const rawSupabaseAnonKey = env.SUPABASE_ANON_KEY || env.VITE_SUPABASE_ANON_KEY || '';
-  const supabaseServiceRole = env.SUPABASE_SERVICE_ROLE_KEY || '';
+  const { url: rawSupabaseUrl, key: rawSupabaseAnonKey } = resolveSupabaseConfig(env);
 
   const isRealSupabaseConfigured = Boolean(
     rawSupabaseUrl &&
@@ -132,7 +138,7 @@ export function createApp(deps: AppDependencies = {}) {
   let supabaseServer: SupabaseClient | null = null;
   if (isRealSupabaseConfigured) {
     try {
-      supabaseServer = createClient(rawSupabaseUrl, supabaseServiceRole || rawSupabaseAnonKey, {
+      supabaseServer = createClient(rawSupabaseUrl, rawSupabaseAnonKey, {
         auth: {
           persistSession: false,
           autoRefreshToken: false,
