@@ -57,7 +57,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setIsLoading(true);
     try {
       const { data, error } = await supabase.from('profiles')
-        .select('id,email,full_name,company_name,role').eq('id', next.user.id).single().abortSignal(AbortSignal.timeout(12000));
+        .select('id,email,full_name,company_name,role').eq('id', next.user.id).abortSignal(AbortSignal.timeout(12000)).single();
       if (current !== revision.current) return;
       if (error || !data) throw new Error('profile unavailable');
       if (!['user', 'admin', 'master'].includes(data.role)) throw new Error('invalid role');
