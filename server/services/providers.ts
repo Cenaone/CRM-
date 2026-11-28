@@ -100,7 +100,7 @@ export async function runApifyActorSync<T = any>(params: {
   const normalizedActor = normalizeApifyActorId(actorId);
   const url = `https://api.apify.com/v2/actors/${encodeURIComponent(
     normalizedActor
-  )}/run-sync-get-dataset-items?timeout=${timeoutSeconds}&memory=${memoryMbytes}&format=json`;
+  )}/run-sync-get-dataset-items?timeout=${timeoutSeconds}&memory=${memoryMbytes}&format=json&maxItems=50&maxTotalChargeUsd=0.10`;
 
   const result = await fetchJsonWithTimeout<any>(
     url,

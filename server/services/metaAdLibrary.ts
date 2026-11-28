@@ -348,7 +348,7 @@ export async function searchMetaAdsViaApify(
     : {
         startUrls: [{ url: adLibraryUrl }],
         resultsLimit: limit,
-        activeStatus: (params.activeStatus || 'active').toUpperCase(),
+        activeStatus: params.activeStatus === 'all' ? '' : (params.activeStatus || 'active'),
       };
 
   const items = await runApifyActorSync<any>({
