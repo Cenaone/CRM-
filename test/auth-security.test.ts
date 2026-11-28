@@ -84,3 +84,33 @@ describe('3. Security & Anti-Enumeration Rules Verification', () => {
     assert.strictEqual(isValidPassword('strongP@ssw0rd!'), true);
   });
 });
+
+describe('4. Login Responsiveness & Auth State Preservation', () => {
+  const authContextPath = path.resolve(process.cwd(), 'src/context/AuthContext.tsx');
+  const authPagePath = path.resolve(process.cwd(), 'src/components/auth/AuthPage.tsx');
+
+  it('should not toggle global isLoading inside login or signUp (prevents unmounting AuthPage and losing errors)', () => {
+    const src = fs.readFileSync(authContextPath, 'utf8');
+    const loginBlock = src.slice(src.indexOf('const login = async'), src.indexOf('const signUp = async'));
+    const signUpBlock = src.slice(src.indexOf('const signUp = async'), src.indexOf('const resetPasswordForEmail = async'));
+
+    assert.strictEqual(loginBlock.includes('setIsLoading('), false, 'login() must not call setIsLoading');
+    assert.strictEqual(signUpBlock.includes('setIsLoading('), false, 'signUp() must not call setIsLoading');
+  });
+
+  it('should only trigger recovery mode on type=recovery, not generic access_token links', () => {
+    const src = fs.readFileSync(authContextPath, 'utf8');
+    assert.strictEqual(
+      src.includes("hash.includes('access_token')"),
+      false,
+      'Must not trigger password recovery modal on signup confirmation access_token hashes'
+    );
+  });
+
+  it('should use mobile-safe viewport height (100dvh) and 16px mobile inputs (text-base) on AuthPage', () => {
+    const src = fs.readFileSync(authPagePath, 'utf8');
+    assert.ok(src.includes('min-h-[100dvh]'), 'AuthPage should use dynamic viewport height for mobile keyboards');
+    assert.ok(src.includes('text-base sm:text-sm'), 'AuthPage inputs should use text-base on mobile to prevent iOS auto-zoom');
+    assert.ok(src.includes('overflow-y-auto'), 'AuthPage should allow vertical scroll on short mobile viewports');
+  });
+});

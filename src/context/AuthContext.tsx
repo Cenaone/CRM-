@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { User, Session } from '@supabase/supabase-js';
-import { supabase, isSupabaseConfigured, sanitizeRedirectPath } from '../services/supabase';
+import { supabase, isSupabaseConfigured } from '../services/supabase';
 
 export interface AuthProfile {
   id: string;
@@ -18,7 +18,11 @@ interface AuthContextType {
   isConfigured: boolean;
   isRecoveryMode: boolean;
   login: (email: string, password: string) => Promise<{ success: boolean; error?: string }>;
-  signUp: (email: string, password: string, fullName?: string) => Promise<{ success: boolean; error?: string; message?: string }>;
+  signUp: (
+    email: string,
+    password: string,
+    fullName?: string
+  ) => Promise<{ success: boolean; error?: string; message?: string }>;
   resetPasswordForEmail: (email: string) => Promise<{ success: boolean; message: string }>;
   updateUserPassword: (newPassword: string) => Promise<{ success: boolean; error?: string }>;
   logout: () => Promise<void>;
@@ -29,10 +33,46 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 const LOCAL_STORAGE_DEMO_USER_KEY = 'adlead_crm_demo_user_session';
 
+function mapLoginError(errorMessage?: string): string {
+  const lower = (errorMessage || '').toLowerCase();
+  if (lower.includes('email not confirmed')) {
+    return 'Seu e-mail ainda não foi confirmado. Verifique sua caixa de entrada (e spam) para ativar sua conta.';
+  }
+  if (lower.includes('failed to fetch') || lower.includes('network') || lower.includes('fetch')) {
+    return 'Não foi possível conectar ao Supabase. Verifique sua conexão e as variáveis VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY.';
+  }
+  if (lower.includes('invalid api key') || lower.includes('apikey')) {
+    return 'Chave pública do Supabase inválida (VITE_SUPABASE_ANON_KEY). Confira as configurações na Vercel.';
+  }
+  // Mitigate user enumeration for invalid credentials
+  return 'E-mail ou senha incorretos. Por favor, confira os dados.';
+}
+
+function mapSignUpError(errorMessage?: string): string {
+  const lower = (errorMessage || '').toLowerCase();
+  if (lower.includes('rate limit') || lower.includes('too many')) {
+    return 'Muitas tentativas recentes. Aguarde alguns instantes e tente novamente.';
+  }
+  if (lower.includes('password')) {
+    return 'A senha informada não atende aos requisitos mínimos de segurança (mínimo 8 caracteres).';
+  }
+  if (lower.includes('failed to fetch') || lower.includes('network') || lower.includes('fetch')) {
+    return 'Não foi possível conectar ao Supabase. Verifique as variáveis VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY.';
+  }
+  if (lower.includes('invalid api key') || lower.includes('apikey')) {
+    return 'Chave pública do Supabase inválida (VITE_SUPABASE_ANON_KEY). Confira as configurações na Vercel.';
+  }
+  if (lower.includes('signups not allowed') || lower.includes('signup is disabled')) {
+    return 'Cadastro de novos usuários está desabilitado nas configurações do Supabase Auth.';
+  }
+  return 'Não foi possível criar a conta. Verifique as informações fornecidas ou tente entrar caso já tenha cadastro.';
+}
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [profile, setProfile] = useState<AuthProfile | null>(null);
+  // Global isLoading is reserved for initial session hydration and logout so AuthPage is never unmounted mid-submit
   const [isLoading, setIsLoading] = useState(true);
   const [isRecoveryMode, setIsRecoveryMode] = useState(false);
   const configured = isSupabaseConfigured();
@@ -40,18 +80,52 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Load session on startup and check for recovery tokens
   useEffect(() => {
     let isMounted = true;
+    let unsubscribeAuth: (() => void) | null = null;
 
     const initAuth = async () => {
       try {
-        // Check URL for recovery or auth callback tokens
-        const hash = window.location.hash;
-        if (hash && (hash.includes('type=recovery') || hash.includes('access_token'))) {
+        // Only enable password recovery mode for actual recovery links (never for signup confirmation links)
+        const hash = window.location.hash || '';
+        const search = window.location.search || '';
+        if (hash.includes('type=recovery') || search.includes('type=recovery')) {
           setIsRecoveryMode(true);
         }
 
         if (configured && supabase) {
+          // Subscribe first so URL hash/PKCE callbacks are captured reliably
+          const {
+            data: { subscription },
+          } = supabase.auth.onAuthStateChange((event, newSession) => {
+            if (!isMounted) return;
+
+            if (event === 'PASSWORD_RECOVERY') {
+              setIsRecoveryMode(true);
+            }
+
+            if (newSession?.user) {
+              setSession(newSession);
+              setUser(newSession.user);
+              setProfile({
+                id: newSession.user.id,
+                email: newSession.user.email || '',
+                fullName:
+                  newSession.user.user_metadata?.full_name ||
+                  newSession.user.email?.split('@')[0],
+                role: 'user',
+              });
+            } else if (event === 'SIGNED_OUT') {
+              setSession(null);
+              setUser(null);
+              setProfile(null);
+            }
+          });
+          unsubscribeAuth = () => subscription.unsubscribe();
+
           // Get active Supabase session
-          const { data: { session: currentSession }, error } = await supabase.auth.getSession();
+          const {
+            data: { session: currentSession },
+            error,
+          } = await supabase.auth.getSession();
           if (error) {
             console.warn('Error fetching Supabase session:', error.message);
           }
@@ -63,7 +137,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               setProfile({
                 id: currentSession.user.id,
                 email: currentSession.user.email || '',
-                fullName: currentSession.user.user_metadata?.full_name || currentSession.user.email?.split('@')[0],
+                fullName:
+                  currentSession.user.user_metadata?.full_name ||
+                  currentSession.user.email?.split('@')[0],
                 role: 'user',
               });
             } else {
@@ -72,36 +148,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               setProfile(null);
             }
           }
-
-          // Listen for Supabase auth state changes
-          const { data: { subscription } } = supabase.auth.onAuthStateChange(
-            async (event, newSession) => {
-              if (!isMounted) return;
-
-              if (event === 'PASSWORD_RECOVERY') {
-                setIsRecoveryMode(true);
-              }
-
-              if (newSession?.user) {
-                setSession(newSession);
-                setUser(newSession.user);
-                setProfile({
-                  id: newSession.user.id,
-                  email: newSession.user.email || '',
-                  fullName: newSession.user.user_metadata?.full_name || newSession.user.email?.split('@')[0],
-                  role: 'user',
-                });
-              } else {
-                setSession(null);
-                setUser(null);
-                setProfile(null);
-              }
-            }
-          );
-
-          return () => {
-            subscription.unsubscribe();
-          };
         } else {
           // Fallback demo session when Supabase keys not provided in local dev
           const savedDemo = localStorage.getItem(LOCAL_STORAGE_DEMO_USER_KEY);
@@ -122,7 +168,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 fullName: parsed.fullName || 'Operador Comercial',
                 role: 'admin',
               });
-            } catch (e) {
+            } catch {
               localStorage.removeItem(LOCAL_STORAGE_DEMO_USER_KEY);
             }
           }
@@ -138,12 +184,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     return () => {
       isMounted = false;
+      if (unsubscribeAuth) unsubscribeAuth();
     };
   }, [configured]);
 
-  // Login handler
+  // Login handler (does NOT toggle global isLoading so AuthPage stays mounted and shows feedback/errors)
   const login = async (email: string, password: string) => {
-    setIsLoading(true);
     try {
       const cleanEmail = email.trim().toLowerCase();
 
@@ -154,10 +200,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         });
 
         if (error) {
-          // Mitigate user enumeration: Use friendly, safe error message
+          console.warn('Supabase login error:', error.message);
           return {
             success: false,
-            error: 'E-mail ou senha incorretos. Por favor, confira os dados.',
+            error: mapLoginError(error.message),
           };
         }
 
@@ -198,15 +244,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       return { success: false, error: 'Não foi possível concluir o login.' };
     } catch (e: any) {
-      return { success: false, error: e.message || 'Erro inesperado durante a autenticação.' };
-    } finally {
-      setIsLoading(false);
+      return { success: false, error: mapLoginError(e?.message) };
     }
   };
 
-  // Sign Up handler
+  // Sign Up handler (does NOT toggle global isLoading so AuthPage stays mounted and shows confirmation/errors)
   const signUp = async (email: string, password: string, fullName?: string) => {
-    setIsLoading(true);
     try {
       const cleanEmail = email.trim().toLowerCase();
 
@@ -220,16 +263,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           password,
           options: {
             data: {
-              full_name: fullName || cleanEmail.split('@')[0],
+              full_name: fullName?.trim() || cleanEmail.split('@')[0],
             },
             emailRedirectTo: `${window.location.origin}/`,
           },
         });
 
         if (error) {
+          console.warn('Supabase signup error:', error.message);
           return {
             success: false,
-            error: 'Não foi possível criar a conta. Verifique as informações fornecidas.',
+            error: mapSignUpError(error.message),
           };
         }
 
@@ -237,7 +281,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           // Email confirmation required
           return {
             success: true,
-            message: 'Conta criada! Enviamos um e-mail de confirmação. Por favor verifique sua caixa de entrada.',
+            message:
+              'Conta criada! Enviamos um e-mail de confirmação. Verifique sua caixa de entrada (e spam) para ativar o acesso.',
           };
         }
 
@@ -247,7 +292,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setProfile({
             id: data.user.id,
             email: data.user.email || '',
-            fullName: fullName || data.user.email?.split('@')[0],
+            fullName: fullName?.trim() || data.user.email?.split('@')[0],
             role: 'user',
           });
           return { success: true };
@@ -256,7 +301,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const demoUser: AuthProfile = {
           id: `usr-demo-${Date.now()}`,
           email: cleanEmail,
-          fullName: fullName || cleanEmail.split('@')[0],
+          fullName: fullName?.trim() || cleanEmail.split('@')[0],
           role: 'user',
         };
         localStorage.setItem(LOCAL_STORAGE_DEMO_USER_KEY, JSON.stringify(demoUser));
@@ -274,9 +319,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       return { success: false, error: 'Erro ao processar o cadastro.' };
     } catch (e: any) {
-      return { success: false, error: e.message || 'Erro durante o cadastro.' };
-    } finally {
-      setIsLoading(false);
+      return { success: false, error: mapSignUpError(e?.message) };
     }
   };
 
@@ -291,7 +334,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         await supabase.auth.resetPasswordForEmail(cleanEmail, {
           redirectTo: `${window.location.origin}/#type=recovery`,
         });
-      } catch (err) {
+      } catch {
         // Do not expose errors that would reveal user existence
       }
     }
