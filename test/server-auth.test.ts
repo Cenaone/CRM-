@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
-import { createApp } from '../server/app.js';
+import { createApp, resolveSupabaseConfig } from '../server/app.js';
 
 async function withServer(app: ReturnType<typeof createApp>, run: (url: string) => Promise<void>) {
   const server = app.listen(0, '127.0.0.1');
@@ -45,5 +45,16 @@ describe('Server-verified authentication before provider access', () => {
       assert.equal((await fetch(`${url}/api/auth/me`, { headers: { Authorization: 'Bearer valid' } })).status, 503);
       assert.equal((await fetch(`${url}/api/health`)).status, 200);
     });
+  });
+});
+
+
+describe('Consistent Supabase project selection', () => {
+  it('uses the frontend project pair when legacy server configuration differs', () => {
+    assert.deepEqual(resolveSupabaseConfig({ VITE_SUPABASE_URL: 'https://current.supabase.co', VITE_SUPABASE_ANON_KEY: 'public-current', SUPABASE_URL: 'https://old.supabase.co', SUPABASE_ANON_KEY: 'public-old' }), { url: 'https://current.supabase.co', key: 'public-current' });
+  });
+  it('never pairs an incomplete frontend URL with a legacy key', () => {
+    assert.deepEqual(resolveSupabaseConfig({ VITE_SUPABASE_URL: 'https://current.supabase.co', SUPABASE_URL: 'https://old.supabase.co', SUPABASE_ANON_KEY: 'public-old' }), { url: 'https://old.supabase.co', key: 'public-old' });
+    assert.deepEqual(resolveSupabaseConfig({ VITE_SUPABASE_URL: 'https://current.supabase.co' }), { url: '', key: '' });
   });
 });
