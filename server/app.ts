@@ -26,6 +26,7 @@ export interface AppDependencies {
   env?: NodeJS.ProcessEnv;
   fetchImpl?: FetchLike;
   aiClient?: GoogleGenAI | null;
+  verifyAccessToken?: (token: string) => Promise<{ id: string } | null>;
 }
 
 // Timeout wrapper to guarantee fast response without hanging UI or serverless functions
@@ -167,37 +168,30 @@ export function createApp(deps: AppDependencies = {}) {
     };
   }
 
-  // Server-side Authentication & Session Middleware
-  async function requireAuth(req: Request, _res: Response, next: NextFunction) {
+  // Paid provider routes require a server-verified identity. Never trust client IDs.
+  async function requireAuth(req: Request, res: Response, next: NextFunction) {
+    const authorization = req.headers.authorization;
+    const token = authorization?.startsWith('Bearer ')
+      ? authorization.slice(7).trim()
+      : typeof req.cookies?.['sb-access-token'] === 'string'
+        ? req.cookies['sb-access-token'] : '';
+    if (!token || token.startsWith('demo-token-')) {
+      return res.status(401).json({ error: 'Entre na sua conta para continuar.', code: 'AUTH_REQUIRED' });
+    }
+    if (!supabaseServer && !deps.verifyAccessToken) {
+      return res.status(503).json({ error: 'Autenticação indisponível. Configure o Supabase.', code: 'AUTH_NOT_CONFIGURED' });
+    }
     try {
-      const authHeader = req.headers.authorization;
-      let token = '';
-
-      if (authHeader && authHeader.startsWith('Bearer ')) {
-        token = authHeader.substring(7).trim();
-      } else if (req.cookies && req.cookies['sb-access-token']) {
-        token = req.cookies['sb-access-token'];
+      const user = deps.verifyAccessToken
+        ? await deps.verifyAccessToken(token)
+        : await withTimeout(supabaseServer!.auth.getUser(token), 10000).then(({ data, error }) => error ? null : data.user);
+      if (!user?.id) {
+        return res.status(401).json({ error: 'Sessão inválida ou expirada. Entre novamente.', code: 'INVALID_SESSION' });
       }
-
-      if (supabaseServer && token && !token.startsWith('demo-token-')) {
-        try {
-          const {
-            data: { user },
-            error,
-          } = await supabaseServer.auth.getUser(token);
-          if (!error && user) {
-            (req as any).userId = user.id;
-            return next();
-          }
-        } catch {
-          console.warn('Supabase token verification failed, falling back to local session');
-        }
-      }
-
-      (req as any).userId = req.headers['x-user-id'] || 'demo-user-123';
+      (req as any).userId = user.id;
       return next();
     } catch {
-      return next();
+      return res.status(503).json({ error: 'Não foi possível validar sua sessão. Tente novamente.', code: 'AUTH_UNAVAILABLE' });
     }
   }
 
