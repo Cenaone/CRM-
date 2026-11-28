@@ -1,17 +1,28 @@
-import { createClient, SupabaseClient, User, Session } from '@supabase/supabase-js';
+import { createClient, SupabaseClient } from '@supabase/supabase-js';
 
 // Retrieve environment variables exposed via Vite or Node environment
 const env = (typeof import.meta !== 'undefined' && (import.meta as any).env) || {};
-const supabaseUrl = env.VITE_SUPABASE_URL || (typeof process !== 'undefined' && process.env?.VITE_SUPABASE_URL) || '';
-const supabaseAnonKey = env.VITE_SUPABASE_ANON_KEY || (typeof process !== 'undefined' && process.env?.VITE_SUPABASE_ANON_KEY) || '';
+const rawSupabaseUrl =
+  env.VITE_SUPABASE_URL ||
+  (typeof process !== 'undefined' && process.env?.VITE_SUPABASE_URL) ||
+  '';
+const rawSupabaseAnonKey =
+  env.VITE_SUPABASE_ANON_KEY ||
+  (typeof process !== 'undefined' && process.env?.VITE_SUPABASE_ANON_KEY) ||
+  '';
+
+const supabaseUrl = typeof rawSupabaseUrl === 'string' ? rawSupabaseUrl.trim() : '';
+const supabaseAnonKey = typeof rawSupabaseAnonKey === 'string' ? rawSupabaseAnonKey.trim() : '';
 
 export const isSupabaseConfigured = (): boolean => {
   return Boolean(
     supabaseUrl &&
-    supabaseAnonKey &&
-    supabaseUrl.startsWith('https://') &&
-    !supabaseUrl.includes('placeholder') &&
-    !supabaseAnonKey.includes('placeholder')
+      supabaseAnonKey &&
+      supabaseUrl.startsWith('https://') &&
+      !supabaseUrl.includes('placeholder') &&
+      !supabaseUrl.includes('your-project-id') &&
+      !supabaseAnonKey.includes('placeholder') &&
+      !supabaseAnonKey.includes('your-anon-key')
   );
 };
 

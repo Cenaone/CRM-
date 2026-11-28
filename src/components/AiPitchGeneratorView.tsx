@@ -34,12 +34,14 @@ export const AiPitchGeneratorView: React.FC<AiPitchGeneratorViewProps> = ({
 
   const [isLoading, setIsLoading] = useState(false);
   const [pitches, setPitches] = useState<PitchVariation[]>([]);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [savedId, setSavedId] = useState<string | null>(null);
 
   const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsLoading(true);
+    setErrorMessage(null);
     try {
       const results = await ApiService.generatePitches({
         contactName,
@@ -51,8 +53,11 @@ export const AiPitchGeneratorView: React.FC<AiPitchGeneratorViewProps> = ({
         tone,
       });
       setPitches(results);
-    } catch (err) {
-      console.error(err);
+    } catch (err: any) {
+      setPitches([]);
+      setErrorMessage(
+        err?.message || 'Falha ao gerar abordagens com Gemini 2.5 Flash.'
+      );
     } finally {
       setIsLoading(false);
     }
@@ -83,7 +88,7 @@ export const AiPitchGeneratorView: React.FC<AiPitchGeneratorViewProps> = ({
       <div className="bg-gradient-to-r from-purple-950/60 via-slate-900 to-indigo-950/50 border border-purple-900/40 rounded-3xl p-6 md:p-8 space-y-3">
         <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold bg-purple-500/15 text-purple-300 border border-purple-500/30">
           <Sparkles className="w-3.5 h-3.5 text-purple-400" />
-          Laboratório de Copywriting com Gemini 3.8 Flash
+          Laboratório de Copywriting com Gemini 2.5 Flash
         </div>
         <h1 className="text-2xl font-extrabold text-white tracking-tight">
           Gerador de Abordagens Persuasivas para WhatsApp
@@ -181,12 +186,12 @@ export const AiPitchGeneratorView: React.FC<AiPitchGeneratorViewProps> = ({
             <button
               type="submit"
               disabled={isLoading}
-              className="w-full py-2.5 px-4 bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-2 shadow-lg shadow-purple-950/60 transition-all"
+              className="w-full py-2.5 px-4 bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-2 shadow-lg shadow-purple-950/60 transition-all cursor-pointer"
             >
               {isLoading ? (
                 <>
                   <RefreshCw className="w-4 h-4 animate-spin" />
-                  Gerando com Gemini 3.8 Flash...
+                  Gerando com Gemini 2.5 Flash...
                 </>
               ) : (
                 <>
@@ -195,6 +200,12 @@ export const AiPitchGeneratorView: React.FC<AiPitchGeneratorViewProps> = ({
                 </>
               )}
             </button>
+
+            {errorMessage && (
+              <div className="p-3 bg-rose-500/10 border border-rose-500/30 rounded-xl text-xs text-rose-300">
+                {errorMessage}
+              </div>
+            )}
           </form>
         </div>
 
@@ -207,7 +218,7 @@ export const AiPitchGeneratorView: React.FC<AiPitchGeneratorViewProps> = ({
             </h3>
             {pitches.length > 0 && (
               <span className="text-xs text-emerald-400 font-semibold">
-                ✓ 3 variações prontas
+                ✓ {pitches.length} variações prontas
               </span>
             )}
           </div>

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { AuthPage } from './components/auth/AuthPage';
 import { UpdatePasswordModal } from './components/auth/UpdatePasswordModal';
+import { UsersView } from './components/UsersView';
 import { Header } from './components/Header';
 import { KanbanBoard } from './components/KanbanBoard';
 import { AdLibraryView } from './components/AdLibraryView';
@@ -99,44 +100,50 @@ function ProtectedCRM() {
 
   // Import advertiser from Meta Ad Library directly as a qualified lead
   const handleImportAdAsLead = (ad: AdLibraryItem) => {
-    const cleanHandle = ad.instagramHandle.replace('@', '');
-    const phonePlaceholder = `+55 11 9${Math.floor(1000 + Math.random() * 9000)}-${Math.floor(
-      1000 + Math.random() * 9000
-    )}`;
-
     const newLead: Lead = {
       id: `lead-ad-${Date.now()}`,
       name: ad.brandName,
       company: ad.pageName || ad.brandName,
-      instagram: ad.instagramHandle,
-      phone: phonePlaceholder,
-      email: `contato@${cleanHandle.replace(/\./g, '')}.com.br`,
+      instagram: ad.instagramHandle || '',
+      phone: ad.phone || '',
+      email: ad.email || '',
       niche: ad.targetNiche,
       stage: 'new',
       source: 'ad_library',
-      leadScore: ad.daysActive > 30 ? 94 : 85,
+      leadScore: ad.daysActive > 30 ? 94 : ad.daysActive > 0 ? 85 : 75,
       estimatedValue: 4500,
       createdAt: new Date().toISOString(),
-      notes: `Anúncio ativo há ${ad.daysActive} dias. Oferta: "${ad.headline}". Oportunidade: ${
-        ad.weaknesses[0] || 'Otimizar conversão no WhatsApp'
+      notes: `${ad.daysActive > 0 ? `Anúncio ativo há ${ad.daysActive} dias. ` : ''}Oferta: "${ad.headline}".${
+        ad.weaknesses[0] ? ` Oportunidade: ${ad.weaknesses[0]}` : ''
       }`,
-      tags: ['Ad Library', `${ad.daysActive}d Ativo`, ad.targetNiche],
+      tags: [
+        'Ad Library',
+        ...(ad.daysActive > 0 ? [`${ad.daysActive}d Ativo`] : []),
+        ...(ad.sourceProvider ? [ad.sourceProvider === 'apify' ? 'Apify' : 'Meta API'] : []),
+        ad.targetNiche,
+      ],
       adData: {
         url: ad.adUrl,
         headline: ad.headline,
-        creativeFormat: ad.mediaType === 'video' ? 'Vídeo Reel' : 'Carrossel',
-        daysActive: ad.daysActive,
+        creativeFormat:
+          ad.mediaType === 'video'
+            ? 'Vídeo Reel'
+            : ad.mediaType === 'carousel'
+              ? 'Carrossel'
+              : 'Imagem Única',
+        daysActive: ad.daysActive || undefined,
         hookAngle: ad.hookAngle,
         offerSummary: ad.copy,
         weaknessesAndGaps: ad.weaknesses,
         recommendedPitch: ad.suggestedPitch,
-        estimatedSpend: ad.estimatedSpend,
+        estimatedSpend: ad.estimatedSpend || undefined,
       },
-      instagramData: {
-        handle: ad.instagramHandle,
-        bio: `Perfil Oficial • ${ad.pageCategory} • Contato e Atendimento WhatsApp`,
-        followersCount: 24000,
-      },
+      instagramData: ad.instagramHandle
+        ? {
+            handle: ad.instagramHandle,
+            bio: ad.pageCategory || undefined,
+          }
+        : undefined,
       messagesHistory: [],
     };
 
@@ -153,12 +160,12 @@ function ProtectedCRM() {
       name: item.name || 'Lead Importado',
       company: item.company || item.name || 'Empresa',
       instagram: item.instagram || '',
-      phone: item.phone || '+55 11 99999-0000',
+      phone: item.phone || '',
       email: item.email || '',
       niche: item.niche || 'Geral',
       stage: item.stage || 'new',
       source: item.source || 'instagram_scrape',
-      leadScore: item.leadScore || 80,
+      leadScore: item.leadScore || 70,
       estimatedValue: item.estimatedValue || 3500,
       createdAt: new Date().toISOString(),
       notes: item.notes || 'Importação de seguidores.',
@@ -203,6 +210,7 @@ function ProtectedCRM() {
 
       {/* Main App Body */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+        {currentTab === 'users' && <UsersView />}
         {currentTab === 'crm' && (
           <KanbanBoard
             leads={leads}
@@ -282,7 +290,7 @@ function ProtectedCRM() {
 }
 
 function AppContent() {
-  const { user, isLoading } = useAuth();
+  const { user, isLoading, authError, retryProfile, logout } = useAuth();
 
   if (isLoading) {
     return (
@@ -297,6 +305,8 @@ function AppContent() {
   if (!user) {
     return <AuthPage />;
   }
+
+  if (authError) return <div className="min-h-dvh bg-slate-950 text-slate-100 grid place-items-center p-4"><section className="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-6 space-y-4"><h1 className="text-xl font-bold">Não foi possível carregar sua conta</h1><p role="alert" className="text-sm text-slate-300">{authError}</p><div className="flex flex-wrap gap-3"><button onClick={retryProfile} className="rounded-lg bg-emerald-600 px-4 py-3">Tentar novamente</button><button onClick={logout} className="rounded-lg border border-slate-600 px-4 py-3">Sair da conta</button></div></section></div>;
 
   // Authenticated: render protected CRM + password recovery modal if triggered
   return (

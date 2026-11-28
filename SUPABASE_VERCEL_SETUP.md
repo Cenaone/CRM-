@@ -40,6 +40,15 @@ Este documento descreve a arquitetura de autenticação, migrações de banco de
 | `SUPABASE_ANON_KEY` | **Privado (Servidor apenas)** | Chave usada para validação de JWT no Express | Vercel (Server Env Vars) & `.env` |
 | `SUPABASE_SERVICE_ROLE_KEY` | **Privado (Servidor apenas)** | *Opcional*: apenas para rotas administrativas | Vercel (Server Env Vars) & `.env` |
 | `GEMINI_API_KEY` | **Privado (Servidor apenas)** | Chave da API do Google Gemini para IA | Vercel (Server Env Vars) & `.env` |
+| `GEMINI_MODEL` | **Privado (Servidor apenas)** | Modelo Gemini (padrão: `gemini-2.5-flash`) | Vercel (Server Env Vars) & `.env` |
+| `APIFY_API_TOKEN` | **Privado (Servidor apenas)** | Token da Apify para busca real na Meta Ad Library e Instagram (perfis/seguidores) | Vercel (Server Env Vars) & `.env` |
+| `APIFY_META_ADS_ACTOR_ID` | **Privado (Opcional)** | Actor Apify de Meta Ads (padrão: `apify~facebook-ads-scraper`) | Vercel (Server Env Vars) & `.env` |
+| `APIFY_INSTAGRAM_PROFILE_ACTOR_ID` | **Privado (Opcional)** | Actor Apify de perfis IG (padrão: `apify~instagram-profile-scraper`) | Vercel (Server Env Vars) & `.env` |
+| `APIFY_INSTAGRAM_FOLLOWERS_ACTOR_ID` | **Privado (Opcional)** | Actor Apify de seguidores IG (padrão: `scraping_solutions~instagram-scraper-followers-following-no-cookies`) | Vercel (Server Env Vars) & `.env` |
+| `META_AD_LIBRARY_ACCESS_TOKEN` | **Privado (Servidor apenas)** | Access Token da Meta Ad Library Graph API (`/ads_archive`) | Vercel (Server Env Vars) & `.env` |
+| `META_GRAPH_API_VERSION` | **Privado (Opcional)** | Versão da Graph API da Meta (padrão: `v23.0`) | Vercel (Server Env Vars) & `.env` |
+| `RAPIDAPI_KEY` | **Privado (Servidor apenas)** | Chave da RapidAPI para busca real de perfis e seguidores do Instagram | Vercel (Server Env Vars) & `.env` |
+| `RAPIDAPI_INSTAGRAM_HOST` | **Privado (Opcional)** | Host do provedor Instagram na RapidAPI (padrão: `instagram-scraper-api2.p.rapidapi.com`) | Vercel (Server Env Vars) & `.env` |
 | `APP_URL` | **Público/Privado** | URL canônica da aplicação (`https://seu-crm.vercel.app`) | Vercel (Prod, Preview, Dev) & `.env` |
 
 > **Atenção**: Nunca commite valores reais de chaves no Git. O arquivo `.gitignore` já bloqueia `.env*` (exceto `.env.example`).
@@ -62,10 +71,13 @@ Este documento descreve a arquitetura de autenticação, migrações de banco de
 
 ### No Painel da Vercel:
 1. Conecte o repositório GitHub ao projeto na Vercel.
-2. Em **Project Settings > Environment Variables**:
-   - Adicione `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `GEMINI_API_KEY` e `APP_URL`.
+2. O arquivo `vercel.json` já direciona todas as rotas `/api/*` para a Serverless Function `api/index.ts` (que exporta o app Express de `server/app.ts`) e serve o frontend Vite compilado em `dist/`.
+3. Em **Project Settings > Environment Variables**:
+   - Adicione `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `GEMINI_API_KEY`, `APP_URL`.
+   - Para busca real da Meta Ad Library, adicione `APIFY_API_TOKEN` e/ou `META_AD_LIBRARY_ACCESS_TOKEN`.
+   - Para busca real de perfis/seguidores do Instagram, adicione `APIFY_API_TOKEN` e/ou `RAPIDAPI_KEY`.
    - Configure os valores para os ambientes **Production**, **Preview** e **Development**.
-3. Realize o deploy normalmente.
+4. Realize o deploy e valide `GET https://seu-crm.vercel.app/api/health` para confirmar o status de cada integração.
 
 ---
 

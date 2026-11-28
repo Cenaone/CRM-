@@ -1,15 +1,14 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
-import { User, Session } from '@supabase/supabase-js';
-import { supabase, isSupabaseConfigured, sanitizeRedirectPath } from '../services/supabase';
+import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
+import type { User, Session } from '@supabase/supabase-js';
+import { supabase, isSupabaseConfigured } from '../services/supabase';
 
 export interface AuthProfile {
   id: string;
   email: string;
   fullName?: string;
   companyName?: string;
-  role?: string;
+  role: 'user' | 'admin' | 'master';
 }
-
 interface AuthContextType {
   user: User | null;
   profile: AuthProfile | null;
@@ -17,359 +16,130 @@ interface AuthContextType {
   isLoading: boolean;
   isConfigured: boolean;
   isRecoveryMode: boolean;
+  authError: string | null;
+  retryProfile: () => Promise<void>;
   login: (email: string, password: string) => Promise<{ success: boolean; error?: string }>;
   signUp: (email: string, password: string, fullName?: string) => Promise<{ success: boolean; error?: string; message?: string }>;
   resetPasswordForEmail: (email: string) => Promise<{ success: boolean; message: string }>;
-  updateUserPassword: (newPassword: string) => Promise<{ success: boolean; error?: string }>;
+  updateUserPassword: (password: string) => Promise<{ success: boolean; error?: string }>;
   logout: () => Promise<void>;
   clearRecoveryMode: () => void;
 }
-
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
-
-const LOCAL_STORAGE_DEMO_USER_KEY = 'adlead_crm_demo_user_session';
-
+const configurationError = 'O acesso está indisponível. A conexão segura com o banco precisa ser configurada.';
+const connectionError = 'Não foi possível conectar ao serviço de contas. Tente novamente em instantes.';
+export function authMessage(error: { status?: number; code?: string; message?: string }, signup = false) {
+  if (error.code === 'invalid_api_key' || /invalid api key|no api key/i.test(error.message || '')) return 'A conexão com o banco está com uma chave pública inválida. Contate o administrador.';
+  if (!error.status || error.status >= 500) return connectionError;
+  if (error.status === 429) return 'Muitas tentativas. Aguarde um pouco e tente novamente.';
+  if (error.code === 'email_not_confirmed') return 'Confirme seu e-mail antes de entrar. Verifique também a caixa de spam.';
+  return signup ? 'Não foi possível concluir o cadastro. Confira os dados ou recupere o acesso caso já tenha uma conta.' : 'E-mail ou senha incorretos. Confira os dados.';
+}
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [profile, setProfile] = useState<AuthProfile | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isRecoveryMode, setIsRecoveryMode] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const revision = useRef(0);
+  const loadedAccount = useRef<string | null>(null);
   const configured = isSupabaseConfigured();
 
-  // Load session on startup and check for recovery tokens
+  const applySession = async (next: Session | null, force = false) => {
+    const current = ++revision.current;
+    setSession(next);
+    setUser(next?.user ?? null);
+    if (!force && next?.user.id === loadedAccount.current) { setIsLoading(false); return; }
+    loadedAccount.current = null;
+    setProfile(null);
+    setAuthError(null);
+    if (!next?.user || !supabase) { setIsLoading(false); return; }
+    setIsLoading(true);
+    try {
+      const { data, error } = await supabase.from('profiles')
+        .select('id,email,full_name,company_name,role').eq('id', next.user.id).abortSignal(AbortSignal.timeout(12000)).single();
+      if (current !== revision.current) return;
+      if (error || !data) throw new Error('profile unavailable');
+      if (!['user', 'admin', 'master'].includes(data.role)) throw new Error('invalid role');
+      loadedAccount.current = data.id;
+      setProfile({ id: data.id, email: data.email, fullName: data.full_name,
+        companyName: data.company_name, role: data.role });
+    } catch {
+      if (current === revision.current) setAuthError('Sua conta existe, mas não foi possível carregar o perfil. Tente novamente ou contate o administrador.');
+    } finally {
+      if (current === revision.current) setIsLoading(false);
+    }
+  };
+
   useEffect(() => {
-    let isMounted = true;
-
-    const initAuth = async () => {
-      try {
-        // Check URL for recovery or auth callback tokens
-        const hash = window.location.hash;
-        if (hash && (hash.includes('type=recovery') || hash.includes('access_token'))) {
-          setIsRecoveryMode(true);
-        }
-
-        if (configured && supabase) {
-          // Get active Supabase session
-          const { data: { session: currentSession }, error } = await supabase.auth.getSession();
-          if (error) {
-            console.warn('Error fetching Supabase session:', error.message);
-          }
-
-          if (isMounted) {
-            if (currentSession?.user) {
-              setSession(currentSession);
-              setUser(currentSession.user);
-              setProfile({
-                id: currentSession.user.id,
-                email: currentSession.user.email || '',
-                fullName: currentSession.user.user_metadata?.full_name || currentSession.user.email?.split('@')[0],
-                role: 'user',
-              });
-            } else {
-              setSession(null);
-              setUser(null);
-              setProfile(null);
-            }
-          }
-
-          // Listen for Supabase auth state changes
-          const { data: { subscription } } = supabase.auth.onAuthStateChange(
-            async (event, newSession) => {
-              if (!isMounted) return;
-
-              if (event === 'PASSWORD_RECOVERY') {
-                setIsRecoveryMode(true);
-              }
-
-              if (newSession?.user) {
-                setSession(newSession);
-                setUser(newSession.user);
-                setProfile({
-                  id: newSession.user.id,
-                  email: newSession.user.email || '',
-                  fullName: newSession.user.user_metadata?.full_name || newSession.user.email?.split('@')[0],
-                  role: 'user',
-                });
-              } else {
-                setSession(null);
-                setUser(null);
-                setProfile(null);
-              }
-            }
-          );
-
-          return () => {
-            subscription.unsubscribe();
-          };
-        } else {
-          // Fallback demo session when Supabase keys not provided in local dev
-          const savedDemo = localStorage.getItem(LOCAL_STORAGE_DEMO_USER_KEY);
-          if (savedDemo && isMounted) {
-            try {
-              const parsed = JSON.parse(savedDemo);
-              setUser({
-                id: parsed.id || 'demo-user-123',
-                email: parsed.email || 'operador@adleadcrm.com.br',
-                app_metadata: {},
-                user_metadata: { full_name: parsed.fullName },
-                aud: 'authenticated',
-                created_at: new Date().toISOString(),
-              } as User);
-              setProfile({
-                id: parsed.id || 'demo-user-123',
-                email: parsed.email || 'operador@adleadcrm.com.br',
-                fullName: parsed.fullName || 'Operador Comercial',
-                role: 'admin',
-              });
-            } catch (e) {
-              localStorage.removeItem(LOCAL_STORAGE_DEMO_USER_KEY);
-            }
-          }
-        }
-      } catch (err) {
-        console.warn('Auth initialization exception:', err);
-      } finally {
-        if (isMounted) setIsLoading(false);
-      }
-    };
-
-    initAuth();
-
-    return () => {
-      isMounted = false;
-    };
+    let active = true;
+    // Remove historical simulated sessions; accounts are always stored in Supabase Auth.
+    localStorage.removeItem('adlead_crm_demo_user_session');
+    if (!supabase) { setIsLoading(false); return; }
+    const client = supabase;
+    const { data: { subscription } } = client.auth.onAuthStateChange((event, next) => {
+      if (!active) return;
+      if (event === 'PASSWORD_RECOVERY') setIsRecoveryMode(true);
+      // Never await another Supabase request inside the auth callback lock.
+      queueMicrotask(() => { if (active) void applySession(next); });
+    });
+    client.auth.getSession().then(({ data, error }) => {
+      if (!active) return;
+      if (error) { setAuthError(connectionError); setIsLoading(false); return; }
+      void applySession(data.session);
+    }).catch(() => { if (active) { setAuthError(connectionError); setIsLoading(false); } });
+    return () => { active = false; revision.current++; subscription.unsubscribe(); };
   }, [configured]);
 
-  // Login handler
   const login = async (email: string, password: string) => {
-    setIsLoading(true);
+    if (!supabase) return { success: false, error: configurationError };
     try {
-      const cleanEmail = email.trim().toLowerCase();
-
-      if (configured && supabase) {
-        const { data, error } = await supabase.auth.signInWithPassword({
-          email: cleanEmail,
-          password,
-        });
-
-        if (error) {
-          // Mitigate user enumeration: Use friendly, safe error message
-          return {
-            success: false,
-            error: 'E-mail ou senha incorretos. Por favor, confira os dados.',
-          };
-        }
-
-        if (data.user && data.session) {
-          setUser(data.user);
-          setSession(data.session);
-          setProfile({
-            id: data.user.id,
-            email: data.user.email || '',
-            fullName: data.user.user_metadata?.full_name || data.user.email?.split('@')[0],
-            role: 'user',
-          });
-          return { success: true };
-        }
-      } else {
-        // Fallback demo authentication
-        if (!cleanEmail || !password || password.length < 6) {
-          return { success: false, error: 'A senha deve conter no mínimo 6 caracteres.' };
-        }
-        const demoUser: AuthProfile = {
-          id: `usr-demo-${Date.now()}`,
-          email: cleanEmail,
-          fullName: cleanEmail.split('@')[0],
-          role: 'user',
-        };
-        localStorage.setItem(LOCAL_STORAGE_DEMO_USER_KEY, JSON.stringify(demoUser));
-        setUser({
-          id: demoUser.id,
-          email: demoUser.email,
-          app_metadata: {},
-          user_metadata: { full_name: demoUser.fullName },
-          aud: 'authenticated',
-          created_at: new Date().toISOString(),
-        } as User);
-        setProfile(demoUser);
-        return { success: true };
-      }
-
-      return { success: false, error: 'Não foi possível concluir o login.' };
-    } catch (e: any) {
-      return { success: false, error: e.message || 'Erro inesperado durante a autenticação.' };
-    } finally {
-      setIsLoading(false);
-    }
+      const { data, error } = await supabase.auth.signInWithPassword({ email: email.trim().toLowerCase(), password });
+      if (error) return { success: false, error: authMessage(error) };
+      if (!data.session) return { success: false, error: connectionError };
+      await applySession(data.session);
+      return { success: true };
+    } catch { return { success: false, error: connectionError }; }
   };
-
-  // Sign Up handler
   const signUp = async (email: string, password: string, fullName?: string) => {
-    setIsLoading(true);
+    if (!supabase) return { success: false, error: configurationError };
+    if (!fullName?.trim()) return { success: false, error: 'Informe seu nome completo.' };
+    if (password.length < 8) return { success: false, error: 'A senha deve conter pelo menos 8 caracteres.' };
     try {
-      const cleanEmail = email.trim().toLowerCase();
-
-      if (password.length < 8) {
-        return { success: false, error: 'A senha deve conter pelo menos 8 caracteres.' };
-      }
-
-      if (configured && supabase) {
-        const { data, error } = await supabase.auth.signUp({
-          email: cleanEmail,
-          password,
-          options: {
-            data: {
-              full_name: fullName || cleanEmail.split('@')[0],
-            },
-            emailRedirectTo: `${window.location.origin}/`,
-          },
-        });
-
-        if (error) {
-          return {
-            success: false,
-            error: 'Não foi possível criar a conta. Verifique as informações fornecidas.',
-          };
-        }
-
-        if (data.user && !data.session) {
-          // Email confirmation required
-          return {
-            success: true,
-            message: 'Conta criada! Enviamos um e-mail de confirmação. Por favor verifique sua caixa de entrada.',
-          };
-        }
-
-        if (data.user && data.session) {
-          setUser(data.user);
-          setSession(data.session);
-          setProfile({
-            id: data.user.id,
-            email: data.user.email || '',
-            fullName: fullName || data.user.email?.split('@')[0],
-            role: 'user',
-          });
-          return { success: true };
-        }
-      } else {
-        const demoUser: AuthProfile = {
-          id: `usr-demo-${Date.now()}`,
-          email: cleanEmail,
-          fullName: fullName || cleanEmail.split('@')[0],
-          role: 'user',
-        };
-        localStorage.setItem(LOCAL_STORAGE_DEMO_USER_KEY, JSON.stringify(demoUser));
-        setUser({
-          id: demoUser.id,
-          email: demoUser.email,
-          app_metadata: {},
-          user_metadata: { full_name: demoUser.fullName },
-          aud: 'authenticated',
-          created_at: new Date().toISOString(),
-        } as User);
-        setProfile(demoUser);
-        return { success: true };
-      }
-
-      return { success: false, error: 'Erro ao processar o cadastro.' };
-    } catch (e: any) {
-      return { success: false, error: e.message || 'Erro durante o cadastro.' };
-    } finally {
-      setIsLoading(false);
-    }
+      const { data, error } = await supabase.auth.signUp({ email: email.trim().toLowerCase(), password,
+        options: { data: { full_name: fullName.trim() }, emailRedirectTo: `${window.location.origin}/` } });
+      if (error) return { success: false, error: authMessage(error, true) };
+      if (data.session) { await applySession(data.session); return { success: true }; }
+      return { success: true, message: 'Solicitação recebida. Verifique seu e-mail para confirmar o cadastro. Se já possui conta, entre ou recupere sua senha.' };
+    } catch { return { success: false, error: connectionError }; }
   };
-
-  // Safe Password Reset (No user enumeration)
   const resetPasswordForEmail = async (email: string) => {
-    const cleanEmail = email.trim().toLowerCase();
-    const genericSuccessMessage =
-      'Se o e-mail informado estiver cadastrado em nosso sistema, enviaremos as instruções para redefinição de senha em instantes.';
-
-    if (configured && supabase) {
-      try {
-        await supabase.auth.resetPasswordForEmail(cleanEmail, {
-          redirectTo: `${window.location.origin}/#type=recovery`,
-        });
-      } catch (err) {
-        // Do not expose errors that would reveal user existence
-      }
-    }
-
-    return {
-      success: true,
-      message: genericSuccessMessage,
-    };
-  };
-
-  // Update password during recovery
-  const updateUserPassword = async (newPassword: string) => {
-    if (newPassword.length < 8) {
-      return { success: false, error: 'A nova senha deve ter no mínimo 8 caracteres.' };
-    }
-
-    if (configured && supabase) {
-      const { error } = await supabase.auth.updateUser({ password: newPassword });
-      if (error) {
-        return { success: false, error: error.message || 'Erro ao redefinir senha.' };
-      }
-    }
-    setIsRecoveryMode(false);
-    window.location.hash = '';
-    return { success: true };
-  };
-
-  // Logout handler
-  const logout = async () => {
-    setIsLoading(true);
+    if (!supabase) return { success: false, message: configurationError };
     try {
-      if (configured && supabase) {
-        await supabase.auth.signOut();
-      }
-      localStorage.removeItem(LOCAL_STORAGE_DEMO_USER_KEY);
-      setUser(null);
-      setSession(null);
-      setProfile(null);
-      setIsRecoveryMode(false);
-      window.location.hash = '';
-    } catch (e) {
-      console.warn('Logout error:', e);
-    } finally {
-      setIsLoading(false);
-    }
+      const { error } = await supabase.auth.resetPasswordForEmail(email.trim().toLowerCase(), { redirectTo: `${window.location.origin}/#type=recovery` });
+      if (error) return { success: false, message: authMessage(error, true) };
+      return { success: true, message: 'Se o e-mail estiver cadastrado, você receberá instruções para recuperar o acesso.' };
+    } catch { return { success: false, message: connectionError }; }
   };
-
-  const clearRecoveryMode = () => {
-    setIsRecoveryMode(false);
-    window.location.hash = '';
+  const updateUserPassword = async (password: string) => {
+    if (!supabase) return { success: false, error: configurationError };
+    if (password.length < 8) return { success: false, error: 'A senha deve conter pelo menos 8 caracteres.' };
+    const { error } = await supabase.auth.updateUser({ password });
+    if (error) return { success: false, error: authMessage(error) };
+    setIsRecoveryMode(false); window.location.hash = ''; return { success: true };
   };
-
-  return (
-    <AuthContext.Provider
-      value={{
-        user,
-        profile,
-        session,
-        isLoading,
-        isConfigured: configured,
-        isRecoveryMode,
-        login,
-        signUp,
-        resetPasswordForEmail,
-        updateUserPassword,
-        logout,
-        clearRecoveryMode,
-      }}
-    >
-      {children}
-    </AuthContext.Provider>
-  );
+  const logout = async () => {
+    if (supabase) await supabase.auth.signOut();
+    await applySession(null); setIsRecoveryMode(false); window.location.hash = '';
+  };
+  return <AuthContext.Provider value={{ user, profile, session, isLoading, isConfigured: configured,
+    isRecoveryMode, authError, retryProfile: () => applySession(session, true), login, signUp,
+    resetPasswordForEmail, updateUserPassword, logout,
+    clearRecoveryMode: () => { setIsRecoveryMode(false); window.location.hash = ''; } }}>{children}</AuthContext.Provider>;
 };
-
 export const useAuth = () => {
   const context = useContext(AuthContext);
-  if (!context) {
-    throw new Error('useAuth must be used within an AuthProvider');
-  }
+  if (!context) throw new Error('useAuth must be used within an AuthProvider');
   return context;
 };

@@ -49,6 +49,8 @@ export const Header: React.FC<HeaderProps> = ({
     { id: 'analytics', label: 'Dashboard & Métricas', icon: PieChart },
   ];
 
+  if (profile?.role === 'master') navItems.push({ id: 'users', label: 'Usuários', icon: Users });
+
   const userDisplayName = profile?.fullName || user?.email?.split('@')[0] || 'Operador';
   const userInitial = userDisplayName.charAt(0).toUpperCase();
 
@@ -56,7 +58,7 @@ export const Header: React.FC<HeaderProps> = ({
     <header className="sticky top-0 z-40 bg-slate-950/90 backdrop-blur-md border-b border-slate-800">
       {/* Top Banner Bar */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between h-16 gap-3">
+        <div className="flex flex-wrap sm:flex-nowrap items-center justify-between min-h-16 py-3 gap-3">
           {/* Logo & Brand */}
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-emerald-500 via-teal-500 to-indigo-600 p-[1px] shadow-lg shadow-emerald-950/40">
@@ -69,7 +71,7 @@ export const Header: React.FC<HeaderProps> = ({
                 <span className="font-extrabold text-base tracking-tight text-white">
                   AdLead <span className="text-emerald-400">CRM</span>
                 </span>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                <span className="hidden sm:inline px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
                   Prospecção WhatsApp
                 </span>
               </div>
@@ -144,6 +146,7 @@ export const Header: React.FC<HeaderProps> = ({
                 <span className="text-slate-300 font-medium hidden xl:inline max-w-[120px] truncate">
                   {userDisplayName}
                 </span>
+                {profile?.role === 'master' && <span className="text-[10px] font-bold text-emerald-300">Master</span>}
               </div>
 
               <button
