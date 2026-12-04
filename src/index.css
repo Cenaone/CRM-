@@ -51,3 +51,8 @@
   box-shadow: 0 0 12px #22c55e;
   animation: qrLaser 2.6s ease-in-out infinite;
 }
+
+/* Free Dark Mode filter for OpenStreetMap standard tiles (no paid tile API key needed) */
+.adlead-dark-tiles {
+  filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(92%) saturate(85%);
+}

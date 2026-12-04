@@ -29,6 +29,7 @@ const categories: Array<[RegExp, string[]]> = [
   [/otica|oculos/, ['["shop"="optician"]']],
   [/escola|colegio|curso|idioma/, ['["amenity"="school"]', '["amenity"="language_school"]']],
   [/arquitet|engenh/, ['["office"="architect"]']],
+  [/marcenar|carpint|moveis|movel/, ['["craft"="carpenter"]', '["shop"="furniture"]']],
 ];
 const states = new Set('AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO'.split(' '));
 
@@ -88,6 +89,75 @@ export function parseOsmResults(elements: any[], niche: string, city: string): M
     return [{ id: `osm-${e.type}-${e.id}`, name, category: niche, phone: String(t['contact:phone'] || t.phone || ''), website: safeWebsite(t['contact:website'] || t.website), socialHandle: validHandle ? `@${validHandle}` : '', socialUrl: validHandle ? `https://www.instagram.com/${validHandle}/` : '', address: [t['addr:street'],t['addr:housenumber'],t['addr:suburb'],t['addr:city']].filter(Boolean).join(', '), city: String(t['addr:city'] || city || 'Área selecionada'), latitude: lat, longitude: lon, googleMapsUrl: `https://www.openstreetmap.org/${e.type}/${e.id}`, importedToCrm: false }];
   });
 }
+
+async function searchNominatimFallback(
+  niche: string,
+  city: string,
+  count: number,
+  fetchImpl: typeof fetch,
+  area?: MapSearchArea
+): Promise<MapsProspect[]> {
+  const limit = Math.min(20, Math.max(1, Math.floor(count) || 15));
+  const params = new URLSearchParams({
+    format: 'jsonv2',
+    extratags: '1',
+    addressdetails: '1',
+    countrycodes: 'br',
+    limit: String(limit),
+    q: area ? niche.trim() : `${niche.trim()}, ${city.trim()}`,
+  });
+
+  if (area?.type === 'bounds') {
+    params.set('viewbox', `${area.west.toFixed(6)},${area.north.toFixed(6)},${area.east.toFixed(6)},${area.south.toFixed(6)}`);
+    params.set('bounded', '1');
+  } else if (area?.type === 'circle') {
+    const dLat = area.radiusMeters / 111320;
+    const dLng = area.radiusMeters / (111320 * Math.max(0.2, Math.cos((area.lat * Math.PI) / 180)));
+    params.set(
+      'viewbox',
+      `${(area.lng - dLng).toFixed(6)},${(area.lat + dLat).toFixed(6)},${(area.lng + dLng).toFixed(6)},${(area.lat - dLat).toFixed(6)}`
+    );
+    params.set('bounded', '1');
+  }
+
+  const res = await fetchImpl(`https://nominatim.openstreetmap.org/search?${params.toString()}`, {
+    headers: {
+      Accept: 'application/json',
+      'User-Agent': 'AdLeadCRM/1.0 (+https://adleadcrm.vercel.app)',
+    },
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!res.ok) return [];
+  const rows: any = await res.json().catch(() => []);
+  if (!Array.isArray(rows)) return [];
+
+  const elements = rows
+    .filter((r: any) => r && r.osm_type && r.osm_id && r.lat && r.lon)
+    .map((r: any) => {
+      const extra = r.extratags || {};
+      const addr = r.address || {};
+      const placeName = String(r.name || r.display_name?.split(',')[0] || '').trim();
+      return {
+        type: r.osm_type,
+        id: Number(r.osm_id),
+        lat: Number(r.lat),
+        lon: Number(r.lon),
+        tags: {
+          name: placeName,
+          phone: extra.phone || extra['contact:phone'] || '',
+          website: extra.website || extra['contact:website'] || '',
+          'contact:instagram': extra['contact:instagram'] || extra.instagram || '',
+          'addr:street': addr.road || '',
+          'addr:housenumber': addr.house_number || '',
+          'addr:suburb': addr.suburb || addr.neighbourhood || '',
+          'addr:city': addr.city || addr.town || addr.municipality || city || '',
+        },
+      };
+    });
+
+  return parseOsmResults(elements, niche, city);
+}
+
 const cache = new Map<string, { expires: number; data: MapsProspect[] }>();
 let pending: Promise<unknown> | null = null;
 let nextRequest = 0;
@@ -96,7 +166,7 @@ export async function searchOpenStreetMap(niche: string, city: string, count: nu
   const hit = cache.get(query); if (hit && hit.expires > Date.now()) return hit.data;
   if (pending || Date.now() < nextRequest) throw new OsmError('A busca pública está ocupada. Aguarde 10 segundos antes de tentar novamente.', 429);
   const job = (async () => {
-    nextRequest = Date.now() + 10000;
+    nextRequest = Date.now() + 5000;
     const endpoints = process.env.OSM_OVERPASS_URL ? [process.env.OSM_OVERPASS_URL] : [
       'https://maps.vk.com/osm/tools/overpass/api/interpreter',
       'https://overpass-api.de/api/interpreter',
@@ -105,8 +175,9 @@ export async function searchOpenStreetMap(niche: string, city: string, count: nu
     let body: any;
     for (const endpoint of endpoints) {
       try {
-        const response = await fetchImpl(`${endpoint}?data=${encodeURIComponent(query)}`, { headers: { 'Accept': 'application/json', 'User-Agent': 'AdLeadCRM/1.0 (+https://adleadcrm.vercel.app)' }, signal: AbortSignal.timeout(endpoint.includes('maps.vk.com') ? 35000 : 5000) });
-        if (response.status === 429) throw new OsmError('O servidor público do OpenStreetMap atingiu o limite. Aguarde um minuto e tente novamente.', 429);
+        const timeoutMs = endpoint.includes('maps.vk.com') ? 8000 : 14000;
+        const response = await fetchImpl(`${endpoint}?data=${encodeURIComponent(query)}`, { headers: { 'Accept': 'application/json', 'User-Agent': 'AdLeadCRM/1.0 (+https://adleadcrm.vercel.app)' }, signal: AbortSignal.timeout(timeoutMs) });
+        if (response.status === 429) { console.warn('OpenStreetMap provider rate limited', new URL(endpoint).hostname); continue; }
         if (!response.ok) { console.warn('OpenStreetMap provider HTTP', new URL(endpoint).hostname, response.status); continue; }
         const candidate = await response.json();
         if (candidate.remark || !Array.isArray(candidate.elements)) { console.warn('OpenStreetMap provider returned an incomplete result', new URL(endpoint).hostname); continue; }
@@ -117,8 +188,23 @@ export async function searchOpenStreetMap(niche: string, city: string, count: nu
         console.warn('OpenStreetMap provider unavailable', new URL(endpoint).hostname);
       }
     }
-    if (!body) throw new OsmError('Os servidores públicos do OpenStreetMap estão temporariamente indisponíveis. Tente novamente em alguns minutos.');
-    const data = parseOsmResults(body.elements, niche, city);
+
+    let data: MapsProspect[] = body ? parseOsmResults(body.elements, niche, city) : [];
+    if (data.length === 0) {
+      try {
+        const nominatimData = await searchNominatimFallback(niche, city, count, fetchImpl, area);
+        if (nominatimData.length > 0) {
+          data = nominatimData;
+        }
+      } catch {
+        console.warn('OpenStreetMap Nominatim fallback unavailable');
+      }
+    }
+
+    if (!body && data.length === 0) {
+      throw new OsmError('Os servidores públicos do OpenStreetMap estão temporariamente indisponíveis. Tente novamente em instantes ou configure SERPER_API_KEY (2.500 buscas grátis do Google Maps).');
+    }
+
     if (cache.size >= 100) cache.delete(cache.keys().next().value!);
     cache.set(query, { expires: Date.now() + 15 * 60 * 1000, data });
     return data;

@@ -126,6 +126,14 @@ const BRAZIL_CITY_COORDS: Record<string, [number, number]> = {
   osasco: [-23.5325, -46.7917],
   'santo andre': [-23.6639, -46.5383],
   'sao bernardo do campo': [-23.6914, -46.5646],
+  'cabo frio': [-22.8894, -42.0286],
+  'armacao dos buzios': [-22.7469, -41.8817],
+  buzios: [-22.7469, -41.8817],
+  'arraial do cabo': [-22.9661, -42.0278],
+  macae: [-22.3708, -41.7869],
+  petropolis: [-22.505, -43.1786],
+  'nova friburgo': [-22.2819, -42.5311],
+  'juiz de fora': [-21.7642, -43.3503],
 };
 
 function normalizeText(value: string): string {
@@ -295,7 +303,7 @@ export const GoogleMapsProspectingView: React.FC<GoogleMapsProspectingViewProps>
     };
   }, []);
 
-  // Helper to apply tile layer style (Google-like Voyager, Dark, or Satellite + Labels)
+  // Helper to apply 100% free key-less tile layers (OpenStreetMap Standard, Dark OSM, or Esri Satellite)
   const applyTileStyle = useCallback((L: any, map: any, style: MapStyleId) => {
     for (const layer of tileLayersRef.current) {
       map.removeLayer(layer);
@@ -303,25 +311,18 @@ export const GoogleMapsProspectingView: React.FC<GoogleMapsProspectingViewProps>
     tileLayersRef.current = [];
 
     if (style === 'streets') {
-      const voyager = L.tileLayer(
-        'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
-        {
-          attribution: '&copy; OpenStreetMap &copy; CARTO',
-          subdomains: 'abcd',
-          maxZoom: 20,
-        }
-      ).addTo(map);
-      tileLayersRef.current.push(voyager);
+      const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; OpenStreetMap contributors',
+        maxZoom: 19,
+      }).addTo(map);
+      tileLayersRef.current.push(osm);
     } else if (style === 'dark') {
-      const dark = L.tileLayer(
-        'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
-        {
-          attribution: '&copy; OpenStreetMap &copy; CARTO',
-          subdomains: 'abcd',
-          maxZoom: 20,
-        }
-      ).addTo(map);
-      tileLayersRef.current.push(dark);
+      const osmDark = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; OpenStreetMap contributors',
+        maxZoom: 19,
+        className: 'adlead-dark-tiles',
+      }).addTo(map);
+      tileLayersRef.current.push(osmDark);
     } else {
       const imagery = L.tileLayer(
         'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
@@ -331,10 +332,9 @@ export const GoogleMapsProspectingView: React.FC<GoogleMapsProspectingViewProps>
         }
       ).addTo(map);
       const labels = L.tileLayer(
-        'https://{s}.basemaps.cartocdn.com/rastertiles/voyager_only_labels/{z}/{x}/{y}{r}.png',
+        'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
         {
-          subdomains: 'abcd',
-          maxZoom: 20,
+          maxZoom: 19,
           pane: 'overlayPane',
         }
       ).addTo(map);
