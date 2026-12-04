@@ -92,6 +92,59 @@ export function parseOsmResults(elements: any[], niche: string, city: string): M
   });
 }
 
+const BUSINESS_OSM_KEYS = new Set([
+  'amenity',
+  'shop',
+  'office',
+  'healthcare',
+  'craft',
+  'tourism',
+  'leisure',
+]);
+
+const NON_BUSINESS_AMENITIES = new Set([
+  'parking',
+  'bench',
+  'waste_basket',
+  'toilets',
+  'bus_station',
+  'shelter',
+  'fountain',
+  'place_of_worship',
+  'grave_yard',
+  'post_box',
+  'recycling',
+]);
+
+function matchesNicheCategoryOrName(
+  niche: string,
+  osmKey: string,
+  osmValue: string,
+  placeName: string
+): boolean {
+  const key = String(osmKey || '').toLowerCase();
+  const val = String(osmValue || '').toLowerCase();
+  if (!BUSINESS_OSM_KEYS.has(key)) return false;
+  if (key === 'amenity' && NON_BUSINESS_AMENITIES.has(val)) return false;
+
+  const normNiche = normalize(niche);
+  const normName = normalize(placeName);
+  const matchedCat = categories.find(([pattern]) => pattern.test(normNiche));
+  if (matchedCat) {
+    const allowedTagMatch = matchedCat[1].some(
+      (clause) => clause.includes(`"${key}"="${val}"`)
+    );
+    if (allowedTagMatch) return true;
+  }
+
+  // Fallback: at least one meaningful keyword (>3 chars) from niche appears in place name
+  const tokens = normNiche.split(/\s+/).filter((w) => w.length >= 4);
+  if (tokens.length > 0 && tokens.some((tok) => normName.includes(tok))) {
+    return true;
+  }
+  return false;
+}
+
 async function searchPhotonFallback(
   niche: string,
   city: string,
@@ -102,7 +155,7 @@ async function searchPhotonFallback(
   const limit = Math.min(20, Math.max(1, Math.floor(count) || 15));
   const params = new URLSearchParams({
     q: area ? niche.trim() : `${niche.trim()} ${city.trim()}`,
-    limit: String(limit),
+    limit: String(Math.min(30, limit * 2)),
   });
 
   if (area?.type === 'bounds') {
@@ -131,7 +184,14 @@ async function searchPhotonFallback(
   const typeMap: Record<string, string> = { N: 'node', W: 'way', R: 'relation' };
 
   const elements = features
-    .filter((f: any) => f?.geometry?.coordinates?.length === 2 && f?.properties?.name)
+    .filter((f: any) => {
+      if (!f?.geometry?.coordinates || f.geometry.coordinates.length !== 2) return false;
+      const p = f.properties || {};
+      if (!p.name) return false;
+      if (p.countrycode && String(p.countrycode).toUpperCase() !== 'BR') return false;
+      return matchesNicheCategoryOrName(niche, p.osm_key, p.osm_value, String(p.name));
+    })
+    .slice(0, limit)
     .map((f: any) => {
       const p = f.properties;
       const [lon, lat] = f.geometry.coordinates;
@@ -167,7 +227,7 @@ async function searchNominatimFallback(
     extratags: '1',
     addressdetails: '1',
     countrycodes: 'br',
-    limit: String(limit),
+    limit: String(Math.min(30, limit * 2)),
     q: area ? niche.trim() : `${niche.trim()}, ${city.trim()}`,
   });
 
@@ -196,7 +256,12 @@ async function searchNominatimFallback(
   if (!Array.isArray(rows)) return [];
 
   const elements = rows
-    .filter((r: any) => r && r.osm_type && r.osm_id && r.lat && r.lon)
+    .filter((r: any) => {
+      if (!r || !r.osm_type || !r.osm_id || !r.lat || !r.lon) return false;
+      const placeName = String(r.name || r.display_name?.split(',')[0] || '').trim();
+      return matchesNicheCategoryOrName(niche, r.category || r.class, r.type, placeName);
+    })
+    .slice(0, limit)
     .map((r: any) => {
       const extra = r.extratags || {};
       const addr = r.address || {};

@@ -1191,7 +1191,20 @@ Responda ESTRITAMENTE em formato JSON válido (sem texto extra fora do JSON):
       const spatiallyMatched = parsedArea
         ? rawItems.filter((item) => isPointInsideArea(item.latitude, item.longitude, parsedArea))
         : rawItems;
-      const baseItems = parsedArea && spatiallyMatched.length > 0 ? spatiallyMatched : rawItems;
+      const nearbyFallback =
+        parsedArea && areaCenter && spatiallyMatched.length === 0
+          ? rawItems.filter(
+              (item) =>
+                typeof item.latitude !== 'number' ||
+                typeof item.longitude !== 'number' ||
+                haversineMeters(areaCenter.lat, areaCenter.lng, item.latitude, item.longitude) <= 35000
+            )
+          : rawItems;
+      const baseItems = parsedArea
+        ? spatiallyMatched.length > 0
+          ? spatiallyMatched
+          : nearbyFallback
+        : rawItems;
 
       const filtered = onlyWithoutOwnSite
         ? baseItems.filter((item) => !hasOwnWebsite(item.website))
@@ -1343,6 +1356,8 @@ Responda ESTRITAMENTE em formato JSON válido (sem texto extra fora do JSON):
       };
       if (areaCenter) {
         serperBody.ll = `@${areaCenter.lat.toFixed(5)},${areaCenter.lng.toFixed(5)},${areaCenter.zoom}z`;
+      } else if (cleanCity) {
+        serperBody.location = `${cleanCity}, Brazil`;
       }
 
       const serperRes = await withTimeout(
