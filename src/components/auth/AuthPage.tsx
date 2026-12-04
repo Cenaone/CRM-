@@ -10,22 +10,20 @@ import {
   AlertCircle,
   RefreshCw,
   ArrowRight,
-  Database,
-  Smartphone,
-  KeyRound,
-  Info,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { ResetPasswordModal } from './ResetPasswordModal';
 
 export const AuthPage: React.FC = () => {
-  const { login, signUp, isConfigured } = useAuth();
+  const { login, signUp, resendConfirmationEmail } = useAuth();
   const [mode, setMode] = useState<'signin' | 'signup'>('signin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [isResending, setIsResending] = useState(false);
+  const [needsConfirmation, setNeedsConfirmation] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
   const [isResetOpen, setIsResetOpen] = useState(false);
@@ -34,6 +32,7 @@ export const AuthPage: React.FC = () => {
     e.preventDefault();
     setErrorMessage(null);
     setInfoMessage(null);
+    setNeedsConfirmation(false);
 
     const cleanEmail = email.trim().toLowerCase();
     if (!cleanEmail || !cleanEmail.includes('@')) {
@@ -52,6 +51,7 @@ export const AuthPage: React.FC = () => {
       const res = await login(cleanEmail, password);
       if (!res.success) {
         setErrorMessage(res.error || 'Credenciais inválidas.');
+        setNeedsConfirmation(Boolean(res.needsEmailConfirmation));
       }
     } else {
       const res = await signUp(cleanEmail, password, fullName);
@@ -65,10 +65,19 @@ export const AuthPage: React.FC = () => {
     setIsLoading(false);
   };
 
-  const handleQuickDemoFill = () => {
-    setEmail('operador@adleadcrm.com.br');
-    setPassword('senha12345');
-    setFullName('Operador Comercial');
+  const handleResendConfirmation = async () => {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail) return;
+    setIsResending(true);
+    setErrorMessage(null);
+    const res = await resendConfirmationEmail(cleanEmail);
+    if (res.success) {
+      setInfoMessage(res.message);
+      setNeedsConfirmation(false);
+    } else {
+      setErrorMessage(res.message);
+    }
+    setIsResending(false);
   };
 
   return (
@@ -92,28 +101,6 @@ export const AuthPage: React.FC = () => {
             Prospecção de Alta Performance com Inteligência Meta Ads &amp; WhatsApp
           </p>
         </div>
-
-        {/* Supabase Status / Notice Card */}
-        {!isConfigured && (
-          <div className="bg-indigo-950/30 border border-indigo-800/40 rounded-2xl p-4 text-xs text-indigo-200/90 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="font-bold flex items-center gap-1.5 text-indigo-300">
-                <Database className="w-3.5 h-3.5 text-indigo-400" />
-                Modo de Desenvolvimento Ativo
-              </span>
-              <button
-                type="button"
-                onClick={handleQuickDemoFill}
-                className="text-[11px] px-2 py-0.5 rounded bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 font-semibold transition-colors"
-              >
-                Preencher Acesso Demo
-              </button>
-            </div>
-            <p className="text-[11px] text-indigo-300/80 leading-relaxed">
-              O fluxo de autenticação e RLS do Supabase está pronto para produção. Adicione as chaves em seu <code>.env</code> ou painel Vercel para sincronização direta.
-            </p>
-          </div>
-        )}
 
         {/* Main Auth Card */}
         <div className="bg-slate-900/90 border border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl shadow-black/80 backdrop-blur-md space-y-6">
@@ -243,10 +230,22 @@ export const AuthPage: React.FC = () => {
             {errorMessage && (
               <div
                 role="alert"
-                className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-300 flex items-center gap-2"
+                className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-300 space-y-2"
               >
-                <AlertCircle className="w-4 h-4 shrink-0" />
-                <span>{errorMessage}</span>
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{errorMessage}</span>
+                </div>
+                {needsConfirmation && (
+                  <button
+                    type="button"
+                    disabled={isResending}
+                    onClick={handleResendConfirmation}
+                    className="ml-6 text-[11px] font-semibold text-emerald-400 hover:text-emerald-300 underline underline-offset-2 disabled:opacity-50"
+                  >
+                    {isResending ? 'Reenviando e-mail...' : 'Reenviar e-mail de confirmação'}
+                  </button>
+                )}
               </div>
             )}
 

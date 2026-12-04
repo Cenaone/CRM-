@@ -1,4 +1,4 @@
-import { supabase } from './supabase';
+import { ensureSupabaseClient } from './supabase';
 
 export interface AdAnalysisResponse {
   brandName: string;
@@ -57,26 +57,15 @@ async function getAuthHeaders(): Promise<Record<string, string>> {
   };
 
   try {
-    if (supabase) {
-      const { data } = await supabase.auth.getSession();
+    const client = await ensureSupabaseClient();
+    if (client) {
+      const { data } = await client.auth.getSession();
       if (data?.session?.access_token) {
         headers['Authorization'] = `Bearer ${data.session.access_token}`;
       }
     }
   } catch {
-    // Graceful fallback
-  }
-
-  // Fallback demo user header if running locally without Supabase credentials
-  if (!headers['Authorization']) {
-    const demo = localStorage.getItem('adlead_crm_demo_user_session');
-    if (demo) {
-      try {
-        const parsed = JSON.parse(demo);
-        headers['Authorization'] = `Bearer demo-token-${parsed.id || 'usr'}`;
-        headers['x-user-id'] = parsed.id || 'demo-user-123';
-      } catch {}
-    }
+    // Session retrieval failed; server will enforce authentication
   }
 
   return headers;

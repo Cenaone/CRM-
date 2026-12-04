@@ -83,4 +83,29 @@ describe('3. Security & Anti-Enumeration Rules Verification', () => {
     assert.strictEqual(isValidPassword('short'), false);
     assert.strictEqual(isValidPassword('strongP@ssw0rd!'), true);
   });
+
+  it('should not contain development/demo authentication bypasses', () => {
+    const filesToCheck = [
+      'server.ts',
+      'src/context/AuthContext.tsx',
+      'src/components/auth/AuthPage.tsx',
+      'src/services/api.ts',
+    ];
+
+    for (const relPath of filesToCheck) {
+      const content = fs.readFileSync(path.resolve(process.cwd(), relPath), 'utf8');
+      assert.strictEqual(content.includes('Modo de Desenvolvimento Ativo'), false, `${relPath} must not render dev mode banner`);
+      assert.strictEqual(content.includes('demo-token-'), false, `${relPath} must not accept or send demo tokens`);
+      assert.strictEqual(content.includes('demo-user-123'), false, `${relPath} must not fallback to demo user`);
+      assert.strictEqual(content.includes('handleQuickDemoFill'), false, `${relPath} must not expose quick demo credentials`);
+    }
+  });
+
+  it('should never expose private secrets on /api/config/public', () => {
+    const serverCode = fs.readFileSync(path.resolve(process.cwd(), 'server.ts'), 'utf8');
+    const match = serverCode.match(/app\.get\('\/api\/config\/public'[\s\S]*?\}\);/);
+    assert.ok(match, '/api/config/public route must exist');
+    assert.strictEqual(match[0].includes('serviceRole'), false, 'Must not expose service role key');
+    assert.strictEqual(match[0].includes('GEMINI_API_KEY'), false, 'Must not expose Gemini API key');
+  });
 });

@@ -37,10 +37,24 @@ if (apiKey) {
   }
 }
 
+// Clean env var helper (trims accidental whitespace or surrounding quotes)
+const cleanEnv = (val?: string): string => (val || '').trim().replace(/^["']|["']$/g, '');
+
 // Initialize Supabase Server Client only if real, valid credentials are provided
-const rawSupabaseUrl = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '';
-const rawSupabaseAnonKey = process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY || '';
-const supabaseServiceRole = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+const rawSupabaseUrl = cleanEnv(
+  process.env.VITE_SUPABASE_URL ||
+  process.env.NEXT_PUBLIC_SUPABASE_URL ||
+  process.env.SUPABASE_URL
+);
+const rawSupabaseAnonKey = cleanEnv(
+  process.env.VITE_SUPABASE_ANON_KEY ||
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+  process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+  process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+  process.env.SUPABASE_ANON_KEY ||
+  process.env.SUPABASE_PUBLISHABLE_KEY
+);
+const supabaseServiceRole = cleanEnv(process.env.SUPABASE_SERVICE_ROLE_KEY);
 
 const isRealSupabaseConfigured = Boolean(
   rawSupabaseUrl &&
@@ -67,36 +81,37 @@ if (isRealSupabaseConfigured) {
 }
 
 // Server-side Authentication & Session Middleware
-// Ensures API requests are authorized without breaking development/preview modes
-async function requireAuth(req: Request, _res: Response, next: NextFunction) {
+// Strictly validates Supabase Auth access tokens on all protected API routes
+async function requireAuth(req: Request, res: Response, next: NextFunction) {
   try {
+    if (!supabaseServer) {
+      return res.status(503).json({
+        error: 'Serviço de autenticação Supabase não configurado no servidor.',
+      });
+    }
+
     const authHeader = req.headers.authorization;
     let token = '';
 
     if (authHeader && authHeader.startsWith('Bearer ')) {
       token = authHeader.substring(7).trim();
     } else if (req.cookies && req.cookies['sb-access-token']) {
-      token = req.cookies['sb-access-token'];
+      token = String(req.cookies['sb-access-token']).trim();
     }
 
-    // If real Supabase is configured, attempt token validation
-    if (supabaseServer && token && !token.startsWith('demo-token-')) {
-      try {
-        const { data: { user }, error } = await supabaseServer.auth.getUser(token);
-        if (!error && user) {
-          (req as any).userId = user.id;
-          return next();
-        }
-      } catch (supabaseErr) {
-        console.warn('Supabase token verification failed, falling back to local session');
-      }
+    if (!token) {
+      return res.status(401).json({ error: 'Autenticação necessária.' });
     }
 
-    // Allow authenticated session in development or preview mode
-    (req as any).userId = req.headers['x-user-id'] || 'demo-user-123';
+    const { data: { user }, error } = await supabaseServer.auth.getUser(token);
+    if (error || !user) {
+      return res.status(401).json({ error: 'Sessão inválida ou expirada.' });
+    }
+
+    (req as any).userId = user.id;
     return next();
-  } catch (err) {
-    return next();
+  } catch {
+    return res.status(401).json({ error: 'Falha ao validar autenticação.' });
   }
 }
 
@@ -150,6 +165,15 @@ app.get('/api/health', (_req, res) => {
     supabaseConfigured: Boolean(supabaseServer),
     geminiConfigured: Boolean(ai),
     timestamp: new Date().toISOString(),
+  });
+});
+
+// Public client configuration (exposes ONLY browser-safe Supabase URL & anon/publishable key)
+app.get('/api/config/public', (_req, res) => {
+  res.json({
+    supabaseUrl: isRealSupabaseConfigured ? rawSupabaseUrl : '',
+    supabaseAnonKey: isRealSupabaseConfigured ? rawSupabaseAnonKey : '',
+    configured: isRealSupabaseConfigured,
   });
 });
 

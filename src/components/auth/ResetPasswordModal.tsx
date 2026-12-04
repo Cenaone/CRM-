@@ -35,7 +35,11 @@ export const ResetPasswordModal: React.FC<ResetPasswordModalProps> = ({
     setIsSubmitting(true);
     try {
       const result = await resetPasswordForEmail(trimmedEmail);
-      setFeedbackMessage(result.message);
+      if (!result.success) {
+        setErrorMessage(result.message);
+      } else {
+        setFeedbackMessage(result.message);
+      }
     } catch {
       setFeedbackMessage(
         'Se o e-mail informado estiver cadastrado em nosso sistema, enviaremos as instruções para redefinição de senha em instantes.'
