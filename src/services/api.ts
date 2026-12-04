@@ -1,4 +1,10 @@
 import { ensureSupabaseClient } from './supabase';
+import { AdLibraryItem } from '../types';
+
+export interface GroundingSource {
+  title: string;
+  url: string;
+}
 
 export interface AdAnalysisResponse {
   brandName: string;
@@ -12,6 +18,7 @@ export interface AdAnalysisResponse {
   weaknessesAndGaps: string[];
   pitchAngle: string;
   recommendedWhatsappMessage: string;
+  sources?: GroundingSource[];
 }
 
 export interface PitchVariation {
@@ -34,6 +41,12 @@ export interface ExtractedFollower {
   leadScore: number;
 }
 
+export interface ExtractedFollowersResult {
+  followers: ExtractedFollower[];
+  detectedNiche?: string;
+  sources?: GroundingSource[];
+}
+
 export interface InstagramProfileData {
   handle: string;
   name: string;
@@ -49,6 +62,12 @@ export interface InstagramProfileData {
   profilePicture?: string;
   summary?: string;
   opportunity?: string;
+  sources?: GroundingSource[];
+}
+
+export interface SearchAdsResult {
+  ads: AdLibraryItem[];
+  sources?: GroundingSource[];
 }
 
 async function getAuthHeaders(): Promise<Record<string, string>> {
@@ -71,6 +90,37 @@ async function getAuthHeaders(): Promise<Record<string, string>> {
   return headers;
 }
 
+async function parseApiResponse<T>(res: Response, fallbackError: string): Promise<T> {
+  const contentType = res.headers.get('content-type') || '';
+  const isJson = contentType.includes('application/json');
+
+  if (!res.ok) {
+    if (isJson) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || `${fallbackError} (HTTP ${res.status})`);
+    }
+    if (res.status === 404) {
+      throw new Error(
+        'Endpoint da API não encontrado (HTTP 404). Verifique se as funções em /api foram publicadas corretamente na Vercel.'
+      );
+    }
+    if (res.status === 504) {
+      throw new Error(
+        'Tempo limite da consulta excedido no servidor (HTTP 504). Tente novamente com uma busca mais específica.'
+      );
+    }
+    throw new Error(`${fallbackError} (HTTP ${res.status})`);
+  }
+
+  if (!isJson) {
+    throw new Error(
+      'Resposta inválida do servidor (esperado JSON). Verifique o deploy das rotas /api na Vercel.'
+    );
+  }
+
+  return (await res.json()) as T;
+}
+
 export const ApiService = {
   async analyzeAd(params: {
     url?: string;
@@ -85,13 +135,30 @@ export const ApiService = {
       body: JSON.stringify(params),
     });
 
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.error || 'Falha ao analisar anúncio');
-    }
+    const payload = await parseApiResponse<{ data: AdAnalysisResponse }>(
+      res,
+      'Falha ao analisar anúncio'
+    );
+    return payload.data;
+  },
 
-    const data = await res.json();
-    return data.data;
+  async searchAds(params: { query?: string; niche?: string }): Promise<SearchAdsResult> {
+    const headers = await getAuthHeaders();
+    const res = await fetch('/api/search-ads', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(params),
+    });
+
+    const payload = await parseApiResponse<{
+      data: AdLibraryItem[];
+      sources?: GroundingSource[];
+    }>(res, 'Falha ao buscar anunciantes no Google');
+
+    return {
+      ads: payload.data || [],
+      sources: payload.sources || [],
+    };
   },
 
   async generatePitches(params: {
@@ -110,13 +177,11 @@ export const ApiService = {
       body: JSON.stringify(params),
     });
 
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.error || 'Falha ao gerar abordagens');
-    }
-
-    const data = await res.json();
-    return data.data?.pitches || [];
+    const payload = await parseApiResponse<{ data?: { pitches?: PitchVariation[] } }>(
+      res,
+      'Falha ao gerar abordagens'
+    );
+    return payload.data?.pitches || [];
   },
 
   async searchInstagramProfile(query: string): Promise<InstagramProfileData> {
@@ -127,20 +192,20 @@ export const ApiService = {
       body: JSON.stringify({ query }),
     });
 
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.error || 'Falha ao buscar perfil do Instagram');
-    }
-
-    const data = await res.json();
-    return data.data;
+    const payload = await parseApiResponse<{ data: InstagramProfileData }>(
+      res,
+      'Falha ao buscar perfil do Instagram'
+    );
+    return payload.data;
   },
 
   async extractInstagramFollowers(params: {
     handle: string;
     count: number;
     niche?: string;
-  }): Promise<ExtractedFollower[]> {
+    onlyWithPhone?: boolean;
+    onlyCommercial?: boolean;
+  }): Promise<ExtractedFollowersResult> {
     const headers = await getAuthHeaders();
     const res = await fetch('/api/extract-instagram-followers', {
       method: 'POST',
@@ -148,12 +213,16 @@ export const ApiService = {
       body: JSON.stringify(params),
     });
 
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.error || 'Falha ao extrair seguidores do Instagram');
-    }
+    const payload = await parseApiResponse<{
+      data?: ExtractedFollower[];
+      detectedNiche?: string;
+      sources?: GroundingSource[];
+    }>(res, 'Falha ao buscar perfis relacionados no Google');
 
-    const data = await res.json();
-    return data.data || [];
+    return {
+      followers: payload.data || [],
+      detectedNiche: payload.detectedNiche,
+      sources: payload.sources || [],
+    };
   },
 };

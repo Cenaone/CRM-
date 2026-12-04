@@ -58,6 +58,7 @@ export const InstagramImporterView: React.FC<InstagramImporterViewProps> = ({
   const [scrapeStep, setScrapeStep] = useState<string>('');
   const [scrapeError, setScrapeError] = useState<string | null>(null);
   const [scrapedProfiles, setScrapedProfiles] = useState<ScrapedProfile[]>([]);
+  const [scrapeSources, setScrapeSources] = useState<{ title: string; url: string }[]>([]);
   const [successNotice, setSuccessNotice] = useState<string | null>(null);
 
   // CSV controls
@@ -77,11 +78,11 @@ export const InstagramImporterView: React.FC<InstagramImporterViewProps> = ({
     }
 
     setIsSearchingProfile(true);
-    setSearchStep(`Buscando dados públicos e presença online de "${query}"...`);
+    setSearchStep(`Consultando dados públicos via Google Search para "${query}"...`);
 
-    setTimeout(() => {
-      setSearchStep('Vasculhando bio, contatos comerciais, links e WhatsApp...');
-    }, 800);
+    const stepTimer = window.setTimeout(() => {
+      setSearchStep('Analisando bio, contatos comerciais, links e WhatsApp encontrados no Google...');
+    }, 1200);
 
     try {
       const data = await ApiService.searchInstagramProfile(query);
@@ -90,8 +91,11 @@ export const InstagramImporterView: React.FC<InstagramImporterViewProps> = ({
       if (data.niche) setTargetNiche(data.niche);
     } catch (err: any) {
       console.warn('Profile search error:', err);
-      setProfileSearchError(err.message || 'Falha ao buscar perfil. Tente novamente ou use os exemplos sugeridos.');
+      setProfileSearchError(
+        err?.message || 'Falha ao buscar perfil no Google. Verifique o token da API e tente novamente.'
+      );
     } finally {
+      window.clearTimeout(stepTimer);
       setIsSearchingProfile(false);
       setSearchStep('');
     }
@@ -103,14 +107,14 @@ export const InstagramImporterView: React.FC<InstagramImporterViewProps> = ({
       name: profile.name,
       company: profile.name,
       instagram: profile.handle,
-      phone: profile.phone || '+55 11 99999-0000',
-      email: profile.email || `contato@${profile.handle.replace(/[^a-z0-9]/gi, '').toLowerCase()}.com.br`,
+      phone: profile.phone || '',
+      email: profile.email || '',
       niche: profile.niche || 'Geral',
       stage: 'new',
       source: 'instagram_scrape',
       leadScore: 92,
       estimatedValue: 4200,
-      notes: `Perfil investigado no Instagram. Bio: "${profile.bio}". Oportunidade: ${profile.opportunity || 'Otimizar conversão no WhatsApp'}`,
+      notes: `Perfil investigado no Instagram via Google Search. Bio: "${profile.bio}". Oportunidade: ${profile.opportunity || 'Otimizar conversão no WhatsApp'}`,
       tags: ['Perfil Instagram', profile.niche || 'Nicho'],
       instagramData: {
         handle: profile.handle,
@@ -124,10 +128,11 @@ export const InstagramImporterView: React.FC<InstagramImporterViewProps> = ({
     setSuccessNotice(`🎉 Perfil ${profile.handle} importado com sucesso para o Funil de Vendas do CRM!`);
   };
 
-  // 2. Extract Followers in Bulk
+  // 2. Extract Related Commercial Profiles in Bulk via Google Search Grounding
   const handleStartScrape = async () => {
     setScrapeError(null);
     setSuccessNotice(null);
+    setScrapeSources([]);
 
     let cleanTarget = targetProfile.replace('@', '').trim();
     if (!cleanTarget) {
@@ -136,31 +141,42 @@ export const InstagramImporterView: React.FC<InstagramImporterViewProps> = ({
     }
 
     setIsScraping(true);
-    setScrapeStep(`Conectando e mapeando seguidores ativos de @${cleanTarget}...`);
+    setScrapeStep(`Pesquisando no Google perfis comerciais relacionados a @${cleanTarget}...`);
 
-    setTimeout(() => {
-      setScrapeStep('Filtrando contas comerciais com telefone/WhatsApp e e-mail...');
-    }, 800);
+    const stepTimer = window.setTimeout(() => {
+      setScrapeStep('Filtrando contas comerciais públicas com telefone/WhatsApp e e-mail...');
+    }, 1500);
 
     try {
-      const followers = await ApiService.extractInstagramFollowers({
+      const result = await ApiService.extractInstagramFollowers({
         handle: cleanTarget,
         count: extractQuantity,
         niche: targetNiche,
+        onlyWithPhone,
+        onlyCommercial,
       });
 
-      const formatted: ScrapedProfile[] = followers.map((f, idx) => ({
+      const formatted: ScrapedProfile[] = result.followers.map((f, idx) => ({
         ...f,
         id: `scraped-${Date.now()}-${idx}`,
         selected: true,
       }));
 
+      if (result.detectedNiche) {
+        setTargetNiche(result.detectedNiche);
+      }
       setScrapedProfiles(formatted);
-      setSuccessNotice(`🎉 ${formatted.length} perfis qualificados extraídos de @${cleanTarget}!`);
+      setScrapeSources(result.sources || []);
+      setSuccessNotice(
+        `🎉 ${formatted.length} perfis públicos encontrados via Google para @${cleanTarget}!`
+      );
     } catch (err: any) {
-      console.warn('Instagram extraction error, generating fallback pool:', err);
-      setScrapeError('Erro na conexão com a API. Tente novamente em instantes.');
+      console.warn('Instagram extraction error:', err);
+      setScrapeError(
+        err?.message || 'Erro na conexão com a API. Tente novamente em instantes.'
+      );
     } finally {
+      window.clearTimeout(stepTimer);
       setIsScraping(false);
       setScrapeStep('');
     }
@@ -596,6 +612,30 @@ Lucas Gontijo,@lucasgontijo.adv,+55 41 99234-5678,lucas@gontijoadv.com,Gontijo A
                   </p>
                 </div>
               )}
+
+              {/* Google Search Grounding Sources */}
+              {profileData.sources && profileData.sources.length > 0 && (
+                <div className="p-3.5 bg-slate-950/70 border border-slate-800 rounded-xl text-xs space-y-2">
+                  <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+                    <Globe className="w-3.5 h-3.5 text-pink-400" />
+                    Fontes encontradas via Google Search:
+                  </span>
+                  <div className="flex flex-wrap gap-2">
+                    {profileData.sources.map((src, idx) => (
+                      <a
+                        key={idx}
+                        href={src.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] text-pink-300 inline-flex items-center gap-1 max-w-xs truncate"
+                      >
+                        <ExternalLink className="w-3 h-3 shrink-0" />
+                        <span className="truncate">{src.title}</span>
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -809,24 +849,26 @@ Lucas Gontijo,@lucasgontijo.adv,+55 41 99234-5678,lucas@gontijoadv.com,Gontijo A
                         </td>
                         <td className="py-3 px-3">
                           <div className="flex items-center gap-1.5 text-slate-200 font-mono">
-                            <Phone className="w-3 h-3 text-emerald-400" />
-                            {p.phone}
+                            <Phone className="w-3 h-3 text-emerald-400 shrink-0" />
+                            <span>{p.phone || 'Não público'}</span>
                           </div>
                           <div className="flex items-center gap-1.5 text-slate-400 text-[11px]">
-                            <Mail className="w-3 h-3 text-indigo-400" />
-                            {p.email}
+                            <Mail className="w-3 h-3 text-indigo-400 shrink-0" />
+                            <span>{p.email || 'Não público'}</span>
                           </div>
                         </td>
                         <td className="py-3 px-3 max-w-[240px]">
                           <p className="text-[11px] text-slate-300 line-clamp-2 leading-relaxed">
-                            {p.bio}
+                            {p.bio || 'Perfil comercial encontrado via Google Search'}
                           </p>
                           <span className="text-[10px] text-slate-400 font-semibold mt-0.5 inline-block">
                             {p.niche}
                           </span>
                         </td>
                         <td className="py-3 px-3 font-semibold text-slate-200">
-                          {p.followersCount.toLocaleString('pt-BR')}
+                          {typeof p.followersCount === 'number' && p.followersCount > 0
+                            ? p.followersCount.toLocaleString('pt-BR')
+                            : '—'}
                         </td>
                         <td className="py-3 px-3 font-bold text-emerald-400">
                           {p.leadScore}/100
@@ -836,6 +878,29 @@ Lucas Gontijo,@lucasgontijo.adv,+55 41 99234-5678,lucas@gontijoadv.com,Gontijo A
                   </tbody>
                 </table>
               </div>
+
+              {scrapeSources.length > 0 && (
+                <div className="pt-3 border-t border-slate-800 space-y-2">
+                  <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+                    <Globe className="w-3.5 h-3.5 text-pink-400" />
+                    Fontes consultadas no Google:
+                  </span>
+                  <div className="flex flex-wrap gap-2">
+                    {scrapeSources.map((src, idx) => (
+                      <a
+                        key={idx}
+                        href={src.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="px-2.5 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-[11px] text-pink-300 inline-flex items-center gap-1 max-w-xs truncate"
+                      >
+                        <ExternalLink className="w-3 h-3 shrink-0" />
+                        <span className="truncate">{src.title}</span>
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>

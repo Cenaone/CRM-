@@ -21,6 +21,7 @@ interface AdLibraryViewProps {
   leads: Lead[];
   onImportAdAsLead: (ad: AdLibraryItem) => void;
   onSelectLeadByInstagram: (instagram: string) => void;
+  onAddDiscoveredAds?: (discoveredAds: AdLibraryItem[]) => void;
 }
 
 export const AdLibraryView: React.FC<AdLibraryViewProps> = ({
@@ -28,10 +29,14 @@ export const AdLibraryView: React.FC<AdLibraryViewProps> = ({
   leads,
   onImportAdAsLead,
   onSelectLeadByInstagram,
+  onAddDiscoveredAds,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedNiche, setSelectedNiche] = useState('all');
   const [onlyScalingAds, setOnlyScalingAds] = useState(false);
+  const [isSearchingAds, setIsSearchingAds] = useState(false);
+  const [adSearchError, setAdSearchError] = useState<string | null>(null);
+  const [adSearchSources, setAdSearchSources] = useState<{ title: string; url: string }[]>([]);
 
   // AI live analyzer state
   const [inputUrl, setInputUrl] = useState('https://www.facebook.com/ads/library/?id=98218731293');
@@ -63,6 +68,36 @@ export const AdLibraryView: React.FC<AdLibraryViewProps> = ({
     return matchesSearch && matchesNiche && matchesScaling;
   });
 
+  const handleLiveGoogleAdSearch = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const query = searchQuery.trim();
+    const niche = selectedNiche !== 'all' ? selectedNiche : '';
+
+    if (!query && !niche) {
+      setAdSearchError('Digite um termo, marca ou nicho no campo de busca para consultar no Google.');
+      return;
+    }
+
+    setIsSearchingAds(true);
+    setAdSearchError(null);
+    setAdSearchSources([]);
+
+    try {
+      const result = await ApiService.searchAds({ query, niche });
+      if (result.ads.length > 0 && onAddDiscoveredAds) {
+        onAddDiscoveredAds(result.ads);
+      }
+      setAdSearchSources(result.sources || []);
+    } catch (err: any) {
+      console.warn('Google ad search error:', err);
+      setAdSearchError(
+        err?.message || 'Não foi possível buscar anunciantes via Google AI. Verifique o token da API.'
+      );
+    } finally {
+      setIsSearchingAds(false);
+    }
+  };
+
   const handleRunAiAnalysis = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
 
@@ -70,56 +105,40 @@ export const AdLibraryView: React.FC<AdLibraryViewProps> = ({
     let targetBrand = inputBrandName.trim();
     let targetCopy = inputRawCopy.trim();
 
-    // If all are blank, populate with a strong sample
     if (!targetUrl && !targetCopy && !targetBrand) {
-      targetUrl = 'https://www.facebook.com/ads/library/?id=98218731293';
-      targetBrand = 'Dra. Luiza Martins Odontologia';
-      targetCopy = 'Transforme seu sorriso em até 3 consultas com tecnologia alemã 3D. Vagas limitadas para avaliação personalizada neste mês.';
-      setInputUrl(targetUrl);
-      setInputBrandName(targetBrand);
-      setInputRawCopy(targetCopy);
+      setAnalysisError('Informe o link do anúncio, nome do anunciante ou texto da copy para analisar.');
+      return;
     }
 
     setIsAnalyzing(true);
     setAnalysisError(null);
-    setAnalysisStep('Conectando ao motor de IA (Gemini 3.8 Flash)...');
+    setAnalysisStep('Conectando ao Google Gemini com Busca em tempo real...');
 
-    setTimeout(() => {
-      setAnalysisStep('Analisando copy, ganchos e tempo ativo na biblioteca...');
-    }, 600);
+    const step1 = window.setTimeout(() => {
+      setAnalysisStep('Pesquisando anunciante no Google e analisando copy e ganchos...');
+    }, 1000);
 
-    setTimeout(() => {
-      setAnalysisStep('Mapeando vulnerabilidades e gerando pitch de WhatsApp...');
-    }, 1200);
+    const step2 = window.setTimeout(() => {
+      setAnalysisStep('Mapeando brechas de conversão e gerando pitch de WhatsApp...');
+    }, 2400);
 
     try {
       const result = await ApiService.analyzeAd({
         url: targetUrl,
         rawText: targetCopy,
         brandName: targetBrand,
-        niche: selectedNiche !== 'all' ? selectedNiche : 'Saúde & Odontologia',
+        niche: selectedNiche !== 'all' ? selectedNiche : 'Geral',
       });
       setAnalysisResult(result);
     } catch (err: any) {
-      console.warn('API analyze error, applying fallback:', err);
-      // Seamless fallback ensures result is always shown
-      setAnalysisResult({
-        brandName: targetBrand || 'Anunciante Meta Ads',
-        headline: targetCopy ? targetCopy.slice(0, 75) + '...' : 'Campanha de Conversão no WhatsApp',
-        creativeFormat: 'Vídeo Reel',
-        estimatedDaysActive: 31,
-        hookAngle: 'Dor/Alívio e Prova Social',
-        targetAudience: 'Público comprador qualificado e tomadores de decisão',
-        offerSummary: targetCopy || 'Oferta de serviço premium com chamada para WhatsApp',
-        strengths: ['Criativo com apelo visual forte', 'Oferta direta com chamada para WhatsApp'],
-        weaknessesAndGaps: [
-          'Tempo de resposta a novos contatos é o principal gargalo de conversão',
-          'Falta de sequência automatizada de recuperação de leads que pedem preço e somem',
-        ],
-        pitchAngle: 'Elogiar o criativo ativo há semanas e propor otimização de conversão no funil de atendimento.',
-        recommendedWhatsappMessage: `Olá ${targetBrand || 'tudo bem'}! Vi que vocês estão com um anúncio bem estruturado ativo na Biblioteca de Anúncios há algumas semanas sobre sua oferta principal. Notei um detalhe no fluxo pós-clique que pode estar reduzindo o aproveitamento desses leads. Teria 3 minutinhos essa semana para eu te mostrar uma sugestão prática?`,
-      });
+      console.warn('API analyze error:', err);
+      setAnalysisResult(null);
+      setAnalysisError(
+        err?.message || 'Falha ao analisar anúncio com a API do Google. Verifique a configuração do token.'
+      );
     } finally {
+      window.clearTimeout(step1);
+      window.clearTimeout(step2);
       setIsAnalyzing(false);
       setAnalysisStep('');
     }
@@ -367,6 +386,28 @@ export const AdLibraryView: React.FC<AdLibraryViewProps> = ({
                 {analysisResult.recommendedWhatsappMessage}
               </p>
             </div>
+
+            {analysisResult.sources && analysisResult.sources.length > 0 && (
+              <div className="p-3 bg-slate-900/70 border border-slate-800 rounded-xl text-xs space-y-1.5">
+                <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+                  Fontes encontradas no Google:
+                </span>
+                <div className="flex flex-wrap gap-2">
+                  {analysisResult.sources.map((src, idx) => (
+                    <a
+                      key={idx}
+                      href={src.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="px-2.5 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-[11px] text-blue-300 inline-flex items-center gap-1 max-w-xs truncate"
+                    >
+                      <ExternalLink className="w-3 h-3 shrink-0" />
+                      <span className="truncate">{src.title}</span>
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -380,11 +421,11 @@ export const AdLibraryView: React.FC<AdLibraryViewProps> = ({
               Anúncios Monitorados na Biblioteca da Meta ({filteredAds.length})
             </h3>
             <p className="text-xs text-slate-400">
-              Anunciantes ativos com potencial para contratação de prospecção e atendimento WhatsApp
+              Filtre a lista local ou pesquise novos anunciantes em tempo real usando o token do Google
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <form onSubmit={handleLiveGoogleAdSearch} className="flex flex-wrap items-center gap-2.5">
             {/* Search */}
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -392,10 +433,29 @@ export const AdLibraryView: React.FC<AdLibraryViewProps> = ({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Buscar anunciante..."
-                className="pl-8 pr-3 py-1.5 bg-slate-900 border border-slate-700 rounded-xl text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-blue-500 w-48"
+                placeholder="Buscar anunciante ou nicho..."
+                className="pl-8 pr-3 py-1.5 bg-slate-900 border border-slate-700 rounded-xl text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-blue-500 w-52"
               />
             </div>
+
+            {/* Live Google Search trigger */}
+            <button
+              type="submit"
+              disabled={isSearchingAds}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white transition-colors cursor-pointer"
+            >
+              {isSearchingAds ? (
+                <>
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                  <span>Buscando...</span>
+                </>
+              ) : (
+                <>
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Buscar no Google</span>
+                </>
+              )}
+            </button>
 
             {/* Niche */}
             <select
@@ -424,8 +484,33 @@ export const AdLibraryView: React.FC<AdLibraryViewProps> = ({
               <Flame className="w-3.5 h-3.5 text-amber-400" />
               <span>&gt;25 Dias Ativo</span>
             </button>
-          </div>
+          </form>
         </div>
+
+        {adSearchError && (
+          <div className="p-3 bg-rose-500/10 border border-rose-500/20 rounded-xl text-xs text-rose-300 flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{adSearchError}</span>
+          </div>
+        )}
+
+        {adSearchSources.length > 0 && (
+          <div className="p-3 bg-slate-900/70 border border-slate-800 rounded-xl text-xs flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-bold text-slate-400">Fontes Google:</span>
+            {adSearchSources.map((src, idx) => (
+              <a
+                key={idx}
+                href={src.url}
+                target="_blank"
+                rel="noreferrer"
+                className="px-2 py-0.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-[11px] text-blue-300 inline-flex items-center gap-1 max-w-[200px] truncate"
+              >
+                <ExternalLink className="w-3 h-3 shrink-0" />
+                <span className="truncate">{src.title}</span>
+              </a>
+            ))}
+          </div>
+        )}
 
         {/* Ad Cards Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">

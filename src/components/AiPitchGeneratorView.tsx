@@ -34,12 +34,14 @@ export const AiPitchGeneratorView: React.FC<AiPitchGeneratorViewProps> = ({
 
   const [isLoading, setIsLoading] = useState(false);
   const [pitches, setPitches] = useState<PitchVariation[]>([]);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [savedId, setSavedId] = useState<string | null>(null);
 
   const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsLoading(true);
+    setErrorMessage(null);
     try {
       const results = await ApiService.generatePitches({
         contactName,
@@ -51,8 +53,9 @@ export const AiPitchGeneratorView: React.FC<AiPitchGeneratorViewProps> = ({
         tone,
       });
       setPitches(results);
-    } catch (err) {
+    } catch (err: any) {
       console.error(err);
+      setErrorMessage(err?.message || 'Não foi possível gerar as abordagens com a IA do Google.');
     } finally {
       setIsLoading(false);
     }
@@ -211,6 +214,12 @@ export const AiPitchGeneratorView: React.FC<AiPitchGeneratorViewProps> = ({
               </span>
             )}
           </div>
+
+          {errorMessage && (
+            <div className="p-3.5 bg-rose-500/10 border border-rose-500/20 rounded-xl text-xs text-rose-300">
+              {errorMessage}
+            </div>
+          )}
 
           {pitches.length === 0 && !isLoading && (
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-10 flex flex-col items-center justify-center text-center space-y-3">

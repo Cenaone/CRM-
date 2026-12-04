@@ -97,6 +97,18 @@ function ProtectedCRM() {
     StorageService.saveCampaigns(newCampaigns);
   };
 
+  const handleAddDiscoveredAds = (discoveredAds: AdLibraryItem[]) => {
+    if (!discoveredAds.length) return;
+    const existingHandles = new Set(ads.map((a) => a.instagramHandle.toLowerCase()));
+    const uniqueNew = discoveredAds.filter(
+      (a) => !existingHandles.has(a.instagramHandle.toLowerCase())
+    );
+    const merged = [...uniqueNew, ...ads];
+    setAds(merged);
+    StorageService.saveAdLibrary(merged);
+    showToast(`✓ ${uniqueNew.length || discoveredAds.length} anunciantes encontrados via Google AI!`);
+  };
+
   // Import advertiser from Meta Ad Library directly as a qualified lead
   const handleImportAdAsLead = (ad: AdLibraryItem) => {
     const cleanHandle = ad.instagramHandle.replace('@', '');
@@ -221,6 +233,7 @@ function ProtectedCRM() {
             leads={leads}
             onImportAdAsLead={handleImportAdAsLead}
             onSelectLeadByInstagram={handleSelectLeadByInstagram}
+            onAddDiscoveredAds={handleAddDiscoveredAds}
           />
         )}
 

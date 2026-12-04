@@ -39,7 +39,8 @@ Este documento descreve a arquitetura de autenticação, migrações de banco de
 | `SUPABASE_URL` | **Privado (Servidor apenas)** | URL do projeto usada pelo `server.ts` | Vercel (Server Env Vars) & `.env` |
 | `SUPABASE_ANON_KEY` | **Privado (Servidor apenas)** | Chave usada para validação de JWT no Express | Vercel (Server Env Vars) & `.env` |
 | `SUPABASE_SERVICE_ROLE_KEY` | **Privado (Servidor apenas)** | *Opcional*: apenas para rotas administrativas | Vercel (Server Env Vars) & `.env` |
-| `GEMINI_API_KEY` | **Privado (Servidor apenas)** | Chave da API do Google Gemini para IA | Vercel (Server Env Vars) & `.env` |
+| `GEMINI_API_KEY` (ou `GOOGLE_API_KEY`) | **Privado (Servidor apenas)** | Token da API do Google Gemini (usado nas consultas com Google Search Grounding) | Vercel (Server Env Vars) & `.env` |
+| `GEMINI_MODEL` | **Privado (Opcional)** | Modelo Gemini padrão (`gemini-3.8-flash`) | Vercel (Server Env Vars) & `.env` |
 | `APP_URL` | **Público/Privado** | URL canônica da aplicação (`https://seu-crm.vercel.app`) | Vercel (Prod, Preview, Dev) & `.env` |
 
 > **Atenção**: Nunca commite valores reais de chaves no Git. O arquivo `.gitignore` já bloqueia `.env*` (exceto `.env.example`).
@@ -61,11 +62,12 @@ Este documento descreve a arquitetura de autenticação, migrações de banco de
 5. Em **Settings > API**, copie a **Project URL** e a **anon / public key** para preencher as variáveis da Vercel.
 
 ### No Painel da Vercel:
-1. Conecte o repositório GitHub ao projeto na Vercel.
+1. Conecte o repositório GitHub ao projeto na Vercel (as rotas `/api/*` são publicadas automaticamente via `api/index.ts` e `vercel.json`).
 2. Em **Project Settings > Environment Variables**:
-   - Adicione `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `GEMINI_API_KEY` e `APP_URL`.
+   - Adicione `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `GEMINI_API_KEY` (ou `GOOGLE_API_KEY`) e `APP_URL`.
    - Configure os valores para os ambientes **Production**, **Preview** e **Development**.
-3. Realize o deploy normalmente.
+3. Realize um novo deploy (Redeploy) após salvar as variáveis.
+4. Valide acessando `https://seu-app.vercel.app/api/health` — ambos `supabaseConfigured` e `googleTokenConfigured` devem retornar `true`.
 
 ---
 
