@@ -248,6 +248,16 @@ function ProtectedCRM() {
             onImportAdAsLead={handleImportAdAsLead}
             onSelectLeadByInstagram={handleSelectLeadByInstagram}
             onAddDiscoveredAds={handleAddDiscoveredAds}
+            onRemoveAd={(adId) => {
+              const updated = ads.filter((a) => a.id !== adId);
+              setAds(updated);
+              StorageService.saveAdLibrary(updated);
+            }}
+            onClearAds={() => {
+              setAds([]);
+              StorageService.saveAdLibrary([]);
+              showToast('Lista de anúncios monitorados limpa.');
+            }}
           />
         )}
 

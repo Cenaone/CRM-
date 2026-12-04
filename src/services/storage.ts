@@ -35,9 +35,19 @@ export const StorageService = {
   },
 
   getAdLibrary(): AdLibraryItem[] {
+    const legacyMockIds = new Set(['ad-01', 'ad-02', 'ad-03', 'ad-04', 'ad-05']);
     try {
       const data = localStorage.getItem(KEYS.AD_LIBRARY);
-      if (data) return JSON.parse(data);
+      if (data) {
+        const parsed = JSON.parse(data);
+        if (Array.isArray(parsed)) {
+          const cleaned = parsed.filter((ad: any) => ad && !legacyMockIds.has(ad.id));
+          if (cleaned.length !== parsed.length) {
+            this.saveAdLibrary(cleaned);
+          }
+          return cleaned;
+        }
+      }
     } catch (e) {
       console.error('Error reading ads from localStorage:', e);
     }

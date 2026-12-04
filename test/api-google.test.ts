@@ -14,6 +14,7 @@ import {
   isPrivateOrReservedIp,
   isSafePublicUrl,
   parseMapSearchArea,
+  parseMetaAdLibraryUrl,
 } from '../api/_app.js';
 
 async function withServer(fn: (baseUrl: string) => Promise<void>) {
@@ -202,5 +203,22 @@ describe('4. Vercel API & Google Token Integration Tests', () => {
       undefined
     );
     assert.strictEqual(parseMapSearchArea({ type: 'circle', lat: 999, lng: 0, radiusMeters: 1000 }), undefined);
+  });
+
+  it('should parse Meta Ad Library single ad URLs, search URLs, and raw IDs', () => {
+    const single = parseMetaAdLibraryUrl('https://www.facebook.com/ads/library/?id=2951765275179542');
+    assert.strictEqual(single.isMetaAdLibraryUrl, true);
+    assert.strictEqual(single.adId, '2951765275179542');
+
+    const search = parseMetaAdLibraryUrl(
+      'https://www.facebook.com/ads/library/?active_status=active&ad_type=all&country=BR&q=zen+seguros'
+    );
+    assert.strictEqual(search.isMetaAdLibraryUrl, true);
+    assert.strictEqual(search.searchQuery, 'zen seguros');
+    assert.strictEqual(search.country, 'BR');
+
+    const rawId = parseMetaAdLibraryUrl('2951765275179542');
+    assert.strictEqual(rawId.isMetaAdLibraryUrl, true);
+    assert.strictEqual(rawId.normalizedUrl, 'https://www.facebook.com/ads/library/?id=2951765275179542');
   });
 });
