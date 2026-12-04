@@ -241,11 +241,16 @@ export const ApiService = {
     provider?: 'auto' | MapsSearchEngine;
     onlyWithoutOwnSite?: boolean;
   }): Promise<MapsSearchResult> {
-    const headers = await getAuthHeaders();
+    let authTimer: ReturnType<typeof setTimeout> | undefined;
+    const headers = await Promise.race([
+      getAuthHeaders(),
+      new Promise<never>((_, reject) => { authTimer = setTimeout(() => reject(new Error('A sessão demorou para responder. Atualize a página e tente novamente.')), 10000); }),
+    ]).finally(() => { if (authTimer) clearTimeout(authTimer); });
     const res = await fetch('/api/maps/search', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(params),
+      method: 'POST', headers, body: JSON.stringify(params), signal: AbortSignal.timeout(50000),
+    }).catch((error: Error) => {
+      if (error.name === 'TimeoutError' || error.name === 'AbortError') throw new Error('A busca no mapa demorou mais que o esperado. Tente novamente em alguns minutos.');
+      throw error;
     });
 
     const payload = await parseApiResponse<{
