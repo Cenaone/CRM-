@@ -32,7 +32,7 @@ export function buildOsmQuery(niche: string, city: string, count: number) {
   const scope = uf && states.has(uf) ? `area["ISO3166-2"="BR-${uf}"]["admin_level"="4"]->.region;` : 'area["ISO3166-1"="BR"]["admin_level"="2"]->.region;';
   const filters = categories.find(([pattern]) => pattern.test(normalize(niche)))?.[1] || [`["name"~${quote(accented(niche.trim()))},i]`];
   const limit = Math.min(20, Math.max(1, Math.floor(count) || 15));
-  return `[out:json][timeout:25][maxsize:33554432];${scope}area(area.region)["admin_level"="8"]["name"~${quote('^' + accented(cityName) + '$')},i]->.city;(${filters.map(f => `nwr(area.city)${f}["name"];`).join('')});out center ${limit};`;
+  return `[out:json][timeout:25][maxsize:33554432];${scope}area["name"=${quote(cityName)}]["admin_level"="8"](area.region)->.city;(${filters.map(f => `nwr(area.city)${f}["name"];`).join('')});out center ${limit};`;
 }
 function safeWebsite(value: unknown): string {
   if (typeof value !== 'string') return '';
@@ -68,7 +68,7 @@ export async function searchOpenStreetMap(niche: string, city: string, count: nu
     let body: any;
     for (const endpoint of endpoints) {
       try {
-        const response = await fetchImpl(`${endpoint}?data=${encodeURIComponent(query)}`, { headers: { 'Accept': 'application/json', 'User-Agent': 'AdLeadCRM/1.0 (+https://adleadcrm.vercel.app)' }, signal: AbortSignal.timeout(14000) });
+        const response = await fetchImpl(`${endpoint}?data=${encodeURIComponent(query)}`, { headers: { 'Accept': 'application/json', 'User-Agent': 'AdLeadCRM/1.0 (+https://adleadcrm.vercel.app)' }, signal: AbortSignal.timeout(endpoint.includes('maps.vk.com') ? 35000 : 5000) });
         if (response.status === 429) throw new OsmError('O servidor público do OpenStreetMap atingiu o limite. Aguarde um minuto e tente novamente.', 429);
         if (!response.ok) { console.warn('OpenStreetMap provider HTTP', new URL(endpoint).hostname, response.status); continue; }
         const candidate = await response.json();
