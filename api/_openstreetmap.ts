@@ -1,0 +1,76 @@
+import type { MapsProspect } from '../src/types.js';
+
+export class OsmError extends Error {
+  constructor(message: string, public status = 503) { super(message); }
+}
+const normalize = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const quote = (s: string) => JSON.stringify(s);
+const literalRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const accented = (s: string) => literalRegex(normalize(s)).replace(/a/g, '[aáàâãä]').replace(/e/g, '[eéèêë]').replace(/i/g, '[iíìîï]').replace(/o/g, '[oóòôõö]').replace(/u/g, '[uúùûü]').replace(/c/g, '[cç]');
+const categories: Array<[RegExp, string[]]> = [
+  [/odont|dentist/, ['["amenity"="dentist"]', '["healthcare"="dentist"]']],
+  [/seguro/, ['["office"="insurance"]']],
+  [/imobil|corretor.*imov/, ['["office"="estate_agent"]']],
+  [/estetic|beleza|cabeleireir|salao/, ['["shop"="beauty"]', '["shop"="hairdresser"]']],
+  [/restaurante/, ['["amenity"="restaurant"]']],
+  [/farmacia|drogaria/, ['["amenity"="pharmacy"]']],
+  [/supermercado/, ['["shop"="supermarket"]']],
+  [/academia/, ['["leisure"="fitness_centre"]']],
+  [/clinica|medic/, ['["amenity"="clinic"]', '["amenity"="doctors"]', '["healthcare"="clinic"]']],
+  [/advog/, ['["office"="lawyer"]']],
+  [/hotel/, ['["tourism"="hotel"]']],
+  [/padaria/, ['["shop"="bakery"]']],
+  [/pet|veterin/, ['["shop"="pet"]', '["amenity"="veterinary"]']],
+];
+const states = new Set('AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO'.split(' '));
+export function buildOsmQuery(niche: string, city: string, count: number) {
+  if (!niche.trim() || niche.length > 100 || !city.trim() || city.length > 100) throw new OsmError('Informe o segmento e a cidade (até 100 caracteres).', 400);
+  const match = city.trim().match(/^(.*?)[,\s/\-]+([A-Za-z]{2})$/);
+  const uf = match?.[2].toUpperCase();
+  const cityName = uf && states.has(uf) ? match![1].trim() : city.trim();
+  if (cityName.length < 2) throw new OsmError('Informe o nome da cidade e a UF, por exemplo Maricá, RJ.', 400);
+  const scope = uf && states.has(uf) ? `area["ISO3166-2"="BR-${uf}"]["admin_level"="4"]->.region;` : 'area["ISO3166-1"="BR"]["admin_level"="2"]->.region;';
+  const filters = categories.find(([pattern]) => pattern.test(normalize(niche)))?.[1] || [`["name"~${quote(accented(niche.trim()))},i]`];
+  const limit = Math.min(20, Math.max(1, Math.floor(count) || 15));
+  return `[out:json][timeout:25][maxsize:33554432];${scope}area(area.region)["admin_level"="8"]["name"~${quote('^' + accented(cityName) + '$')},i]->.city;(${filters.map(f => `nwr(area.city)${f}["name"];`).join('')});out center ${limit};`;
+}
+function safeWebsite(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  try { const url = new URL(/^https?:\/\//i.test(value) ? value : `https://${value}`); return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password ? url.href : ''; } catch { return ''; }
+}
+export function parseOsmResults(elements: any[], niche: string, city: string): MapsProspect[] {
+  const seen = new Set<string>();
+  return elements.flatMap((e) => {
+    const t = e?.tags || {}; const name = typeof t.name === 'string' ? t.name.trim() : '';
+    const lat = e.lat ?? e.center?.lat; const lon = e.lon ?? e.center?.lon;
+    if (!name || !['node','way','relation'].includes(e.type) || !Number.isSafeInteger(e.id) || !Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return [];
+    const key = `${normalize(name)}:${lat.toFixed(4)}:${lon.toFixed(4)}`; if (seen.has(key)) return []; seen.add(key);
+    const instagram = String(t['contact:instagram'] || t.instagram || '').trim();
+    const handle = instagram.replace(/^https?:\/\/(www\.)?instagram\.com\//i, '').replace(/^@/, '').replace(/\/$/, '');
+    const validHandle = /^[a-zA-Z0-9._]{1,30}$/.test(handle) ? handle : '';
+    return [{ id: `osm-${e.type}-${e.id}`, name, category: niche, phone: String(t['contact:phone'] || t.phone || ''), website: safeWebsite(t['contact:website'] || t.website), socialHandle: validHandle ? `@${validHandle}` : '', socialUrl: validHandle ? `https://www.instagram.com/${validHandle}/` : '', address: [t['addr:street'],t['addr:housenumber'],t['addr:suburb'],t['addr:city']].filter(Boolean).join(', '), city, latitude: lat, longitude: lon, googleMapsUrl: `https://www.openstreetmap.org/${e.type}/${e.id}`, importedToCrm: false }];
+  });
+}
+const cache = new Map<string, { expires: number; data: MapsProspect[] }>();
+let pending: Promise<unknown> | null = null;
+let nextRequest = 0;
+export async function searchOpenStreetMap(niche: string, city: string, count: number, fetchImpl: typeof fetch = fetch) {
+  const query = buildOsmQuery(niche, city, count);
+  const hit = cache.get(query); if (hit && hit.expires > Date.now()) return hit.data;
+  if (pending || Date.now() < nextRequest) throw new OsmError('A busca pública está ocupada. Aguarde 10 segundos antes de tentar novamente.', 429);
+  const job = (async () => {
+    nextRequest = Date.now() + 10000;
+    const endpoint = process.env.OSM_OVERPASS_URL || 'https://maps.vk.com/osm/tools/overpass/api/interpreter';
+    const response = await fetchImpl(`${endpoint}?data=${encodeURIComponent(query)}`, { headers: { 'Accept': 'application/json', 'User-Agent': 'AdLeadCRM/1.0 (+https://adleadcrm.vercel.app)' }, signal: AbortSignal.timeout(35000) });
+    if (!response.ok) throw new OsmError(response.status === 429 ? 'O servidor público do OpenStreetMap atingiu o limite. Aguarde um minuto e tente novamente.' : 'O servidor público do OpenStreetMap está indisponível. Tente novamente em instantes.', response.status === 429 ? 429 : 503);
+    let body: any;
+    try { body = await response.json(); } catch { throw new OsmError('O servidor público retornou uma resposta inválida. Tente novamente mais tarde.'); }
+    if (body.remark || !Array.isArray(body.elements)) throw new OsmError('A consulta excedeu os recursos do servidor público. Tente outra cidade ou um segmento mais específico.');
+    const data = parseOsmResults(body.elements, niche, city);
+    if (cache.size >= 100) cache.delete(cache.keys().next().value!);
+    cache.set(query, { expires: Date.now() + 15 * 60 * 1000, data });
+    return data;
+  })();
+  pending = job;
+  try { return await job; } finally { pending = null; }
+}

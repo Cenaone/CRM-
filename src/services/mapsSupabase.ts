@@ -101,7 +101,7 @@ export const MapsCloudService = {
         niche: r.niche,
         city: r.city,
         query: r.query,
-        engine: r.engine === 'google_search_gemini' ? 'google_search_gemini' : 'places_api',
+        engine: r.engine === 'openstreetmap' ? 'openstreetmap' : r.engine === 'google_search_gemini' ? 'google_search_gemini' : 'places_api',
         totalResults: r.total_results ?? (byReport.get(r.id)?.length || 0),
         createdAt: r.created_at,
         prospects: byReport.get(r.id) || [],
@@ -185,7 +185,11 @@ export const MapsCloudService = {
       }));
 
       if (rows.length > 0) {
-        await client.from('maps_prospects').insert(rows);
+        const { error: prospectsError } = await client.from('maps_prospects').insert(rows);
+        if (prospectsError) {
+          await client.from('maps_prospect_reports').delete().eq('id', insertedReport.id);
+          throw prospectsError;
+        }
       }
 
       const saved: MapsProspectReport = {

@@ -8,7 +8,7 @@ export interface GroundingSource {
 
 export interface MapsSearchResult {
   prospects: MapsProspect[];
-  engine: 'places_api' | 'google_search_gemini';
+  engine: 'places_api' | 'google_search_gemini' | 'openstreetmap';
   query: string;
   sources?: GroundingSource[];
 }
@@ -248,14 +248,14 @@ export const ApiService = {
 
     const payload = await parseApiResponse<{
       data?: MapsProspect[];
-      engine?: 'places_api' | 'google_search_gemini';
+      engine?: 'places_api' | 'google_search_gemini' | 'openstreetmap';
       query?: string;
       sources?: GroundingSource[];
     }>(res, 'Falha ao buscar empresas no Google Maps');
 
     return {
       prospects: payload.data || [],
-      engine: payload.engine === 'google_search_gemini' ? 'google_search_gemini' : 'places_api',
+      engine: payload.engine === 'openstreetmap' ? 'openstreetmap' : payload.engine === 'google_search_gemini' ? 'google_search_gemini' : 'places_api',
       query: payload.query || `${params.niche} em ${params.city}`,
       sources: payload.sources || [],
     };
