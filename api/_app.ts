@@ -633,6 +633,33 @@ export function mountApiRoutes(
     });
   });
 
+  // Approximate caller city/coordinates via Vercel Edge geo headers (fallback when browser GPS is blocked)
+  app.get('/api/geo/me', (req, res) => {
+    const pickHeader = (name: string) => {
+      const val = req.headers[name];
+      return Array.isArray(val) ? val[0] : val || '';
+    };
+    const lat = Number(pickHeader('x-vercel-ip-latitude'));
+    const lng = Number(pickHeader('x-vercel-ip-longitude'));
+    let cityName = '';
+    try {
+      cityName = decodeURIComponent(String(pickHeader('x-vercel-ip-city')).replace(/\+/g, ' ')).trim();
+    } catch {
+      cityName = String(pickHeader('x-vercel-ip-city')).trim();
+    }
+    const region = String(pickHeader('x-vercel-ip-country-region')).trim();
+
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) {
+      return res.json({ available: false });
+    }
+    return res.json({
+      available: true,
+      latitude: lat,
+      longitude: lng,
+      city: cityName && region ? `${cityName}, ${region}` : cityName,
+    });
+  });
+
   if (includePublicConfig) {
     // Public client configuration (exposes ONLY browser-safe Supabase URL/anon key & VITE Maps JS key)
     app.get('/api/config/public', (_req, res) => {

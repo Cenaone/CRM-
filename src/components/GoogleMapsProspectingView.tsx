@@ -668,23 +668,59 @@ export const GoogleMapsProspectingView: React.FC<GoogleMapsProspectingViewProps>
     }
   };
 
-  // Center on browser GPS location
+  // Center on browser GPS location, with automatic IP-city fallback (/api/geo/me) if GPS is blocked
   const handleMyLocation = () => {
-    if (!navigator.geolocation || !mapInstanceRef.current) {
-      setSearchError('Geolocalização não disponível neste navegador.');
+    if (!mapInstanceRef.current) return;
+    setSearchError(null);
+    setNotice(null);
+
+    const fallbackToIpGeo = async () => {
+      try {
+        const res = await fetch('/api/geo/me', { headers: { Accept: 'application/json' } });
+        const data = await res.json().catch(() => ({}));
+        if (
+          data?.available &&
+          typeof data.latitude === 'number' &&
+          typeof data.longitude === 'number' &&
+          mapInstanceRef.current
+        ) {
+          mapInstanceRef.current.flyTo([data.latitude, data.longitude], 13, { duration: 0.8 });
+          setDrawnArea({
+            type: 'circle',
+            lat: data.latitude,
+            lng: data.longitude,
+            radiusMeters: circleRadius,
+          });
+          if (data.city) setCity(data.city);
+          setNotice(
+            `📍 Mapa centralizado em ${data.city || 'sua região'} (via localização aproximada, pois o GPS do navegador está bloqueado).`
+          );
+          return;
+        }
+      } catch {
+        // Ignore network error and show manual guidance
+      }
+      setSearchError(
+        'Localização bloqueada no navegador. Clique no ícone de ajustes ao lado do endereço do site → Localização → Permitir, ou digite sua cidade e clique em "Ir".'
+      );
+    };
+
+    if (!navigator.geolocation) {
+      void fallbackToIpGeo();
       return;
     }
+
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         const { latitude, longitude } = pos.coords;
-        mapInstanceRef.current.flyTo([latitude, longitude], 14, { duration: 0.8 });
+        mapInstanceRef.current?.flyTo([latitude, longitude], 14, { duration: 0.8 });
         setDrawnArea({ type: 'circle', lat: latitude, lng: longitude, radiusMeters: circleRadius });
-        setNotice('📍 Mapa centralizado na sua localização atual com raio de busca pronto.');
+        setNotice('📍 Mapa centralizado na sua localização exata (GPS) com raio de busca pronto.');
       },
       () => {
-        setSearchError('Permissão de localização negada. Arraste o mapa manualmente até sua cidade.');
+        void fallbackToIpGeo();
       },
-      { timeout: 8000 }
+      { enableHighAccuracy: false, timeout: 6000, maximumAge: 300000 }
     );
   };
 
