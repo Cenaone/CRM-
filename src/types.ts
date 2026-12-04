@@ -42,7 +42,7 @@ export interface MapsProspectReport {
   niche: string;
   city: string;
   query: string;
-  engine: 'places_api' | 'google_search_gemini';
+  engine: 'places_api' | 'google_search_gemini' | 'openstreetmap';
   totalResults: number;
   createdAt: string;
   prospects: MapsProspect[];
