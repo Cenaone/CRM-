@@ -77,17 +77,6 @@ const RADIUS_PRESETS = [
   { label: '15 km', meters: 15000 },
 ];
 
-const QUICK_NICHES = [
-  'Clínica Odontológica',
-  'Clínica de Estética',
-  'Imobiliária',
-  'Corretora de Seguros',
-  'Academia',
-  'Restaurante',
-  'Pet Shop',
-  'Barbearia',
-];
-
 const BRAZIL_CITY_COORDS: Record<string, [number, number]> = {
   'sao paulo': [-23.5505, -46.6333],
   'rio de janeiro': [-22.9068, -43.1729],
@@ -805,6 +794,22 @@ export const GoogleMapsProspectingView: React.FC<GoogleMapsProspectingViewProps>
     runSearch();
   };
 
+  const handleClearSearch = () => {
+    setNiche('');
+    setCity('');
+    setOnlyWithoutOwnSite(false);
+    setProspects([]);
+    setActiveProspectId(null);
+    setHoveredProspectId(null);
+    setDrawnArea(null);
+    setDrawMode('pan');
+    setSearchError(null);
+    setNotice(null);
+    setSearchSources([]);
+    setEngineUsed(null);
+    setMapMovedSinceSearch(false);
+  };
+
   // Floating Google Maps "Buscar nesta área" button action
   const handleSearchThisMapArea = () => {
     if (drawnArea) {
@@ -1184,26 +1189,8 @@ export const GoogleMapsProspectingView: React.FC<GoogleMapsProspectingViewProps>
                   </div>
                 </div>
 
-                {/* Quick Niche Chips */}
-                <div className="flex flex-wrap gap-1 pt-0.5">
-                  {QUICK_NICHES.map((item) => (
-                    <button
-                      key={item}
-                      type="button"
-                      onClick={() => setNiche(item)}
-                      className={`px-2 py-0.5 rounded-md text-[10px] font-medium border transition-colors cursor-pointer ${
-                        niche === item
-                          ? 'bg-emerald-600/25 border-emerald-500/50 text-emerald-200'
-                          : 'bg-slate-950/80 border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-700'
-                      }`}
-                    >
-                      {item}
-                    </button>
-                  ))}
-                </div>
-
-                {/* Filter + Active Drawn Area Pill */}
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-800/80">
+                {/* Filter + Clear Search + Active Drawn Area Pill */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/80">
                   <label className="flex items-center gap-1.5 cursor-pointer text-[11px] text-slate-300 hover:text-white">
                     <input
                       type="checkbox"
@@ -1214,21 +1201,34 @@ export const GoogleMapsProspectingView: React.FC<GoogleMapsProspectingViewProps>
                     <span>Só sem site próprio</span>
                   </label>
 
-                  {drawnArea && (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-[10px] font-semibold text-emerald-300">
-                      {drawnArea.type === 'circle'
-                        ? `⭕ Raio ${formatRadiusLabel(drawnArea.radiusMeters)}`
-                        : '⬜ Área desenhada'}
-                      <button
-                        type="button"
-                        onClick={() => setDrawnArea(null)}
-                        className="ml-0.5 hover:text-white cursor-pointer"
-                        title="Remover área desenhada"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    </span>
-                  )}
+                  <div className="flex items-center gap-1.5">
+                    {drawnArea && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-[10px] font-semibold text-emerald-300">
+                        {drawnArea.type === 'circle'
+                          ? `⭕ Raio ${formatRadiusLabel(drawnArea.radiusMeters)}`
+                          : '⬜ Área desenhada'}
+                        <button
+                          type="button"
+                          onClick={() => setDrawnArea(null)}
+                          className="ml-0.5 hover:text-white cursor-pointer"
+                          title="Remover área desenhada"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={handleClearSearch}
+                      disabled={isSearching}
+                      className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-rose-500/20 border border-slate-700 hover:border-rose-500/40 text-slate-300 hover:text-rose-200 text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
+                      title="Limpar campos, resultados e área desenhada no mapa"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>Limpar pesquisa</span>
+                    </button>
+                  </div>
                 </div>
 
                 {searchError && (
