@@ -13,6 +13,7 @@ import {
   extractJsonFromText,
   isPrivateOrReservedIp,
   isSafePublicUrl,
+  parseMapSearchArea,
 } from '../api/_app.js';
 
 async function withServer(fn: (baseUrl: string) => Promise<void>) {
@@ -185,5 +186,21 @@ describe('4. Vercel API & Google Token Integration Tests', () => {
     assert.ok(/ALTER\s+TABLE\s+public\.maps_prospects\s+ENABLE\s+ROW\s+LEVEL\s+SECURITY/i.test(sql));
     assert.ok(sql.includes('auth.uid() = user_id'));
     assert.ok(sql.includes("INTERVAL '30 days'"));
+  });
+
+  it('should validate and clamp interactive map circle and bounds search areas', () => {
+    assert.deepStrictEqual(
+      parseMapSearchArea({ type: 'circle', lat: -23.55, lng: -46.63, radiusMeters: 999999 }),
+      { type: 'circle', lat: -23.55, lng: -46.63, radiusMeters: 25000 }
+    );
+    assert.deepStrictEqual(
+      parseMapSearchArea({ type: 'bounds', south: -23.6, west: -46.7, north: -23.5, east: -46.6 }),
+      { type: 'bounds', south: -23.6, west: -46.7, north: -23.5, east: -46.6 }
+    );
+    assert.strictEqual(
+      parseMapSearchArea({ type: 'bounds', south: -23.4, west: -46.7, north: -23.5, east: -46.6 }),
+      undefined
+    );
+    assert.strictEqual(parseMapSearchArea({ type: 'circle', lat: 999, lng: 0, radiusMeters: 1000 }), undefined);
   });
 });

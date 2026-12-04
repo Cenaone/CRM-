@@ -17,6 +17,21 @@ export interface MapsData {
 
 export type MapsSearchEngine = 'places_api' | 'serper' | 'openstreetmap' | 'google_search_gemini';
 
+export type MapSearchArea =
+  | {
+      type: 'bounds';
+      south: number;
+      west: number;
+      north: number;
+      east: number;
+    }
+  | {
+      type: 'circle';
+      lat: number;
+      lng: number;
+      radiusMeters: number;
+    };
+
 export interface MapsProspect {
   id: string;
   googlePlaceId?: string;

@@ -1,4 +1,5 @@
 import { searchOpenStreetMap, OsmError } from './_openstreetmap.js';
+import type { MapSearchArea } from '../src/types.js';
 import express, { Express, Request, Response, NextFunction } from 'express';
 import cookieParser from 'cookie-parser';
 import dns from 'node:dns/promises';
@@ -9,6 +10,69 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js';
 export interface GroundingSource {
   title: string;
   url: string;
+}
+
+export function parseMapSearchArea(raw: any): MapSearchArea | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  if (raw.type === 'circle') {
+    const lat = Number(raw.lat);
+    const lng = Number(raw.lng);
+    const radiusMeters = Number(raw.radiusMeters);
+    if (
+      !Number.isFinite(lat) ||
+      !Number.isFinite(lng) ||
+      Math.abs(lat) > 90 ||
+      Math.abs(lng) > 180
+    ) {
+      return undefined;
+    }
+    return {
+      type: 'circle',
+      lat,
+      lng,
+      radiusMeters: Math.min(25000, Math.max(200, Math.round(Number.isFinite(radiusMeters) ? radiusMeters : 2000))),
+    };
+  }
+  if (raw.type === 'bounds') {
+    const south = Number(raw.south);
+    const west = Number(raw.west);
+    const north = Number(raw.north);
+    const east = Number(raw.east);
+    if (
+      !Number.isFinite(south) ||
+      !Number.isFinite(west) ||
+      !Number.isFinite(north) ||
+      !Number.isFinite(east) ||
+      south >= north ||
+      west >= east ||
+      Math.abs(south) > 90 ||
+      Math.abs(north) > 90 ||
+      Math.abs(west) > 180 ||
+      Math.abs(east) > 180
+    ) {
+      return undefined;
+    }
+    return { type: 'bounds', south, west, north, east };
+  }
+  return undefined;
+}
+
+function haversineMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function isPointInsideArea(lat: number | undefined, lng: number | undefined, area?: MapSearchArea): boolean {
+  if (!area || typeof lat !== 'number' || typeof lng !== 'number') return true;
+  if (area.type === 'bounds') {
+    return lat >= area.south && lat <= area.north && lng >= area.west && lng <= area.east;
+  }
+  return haversineMeters(area.lat, area.lng, lat, lng) <= area.radiusMeters;
 }
 
 // Clean env var helper (trims accidental whitespace or surrounding quotes)
@@ -1066,19 +1130,40 @@ Responda ESTRITAMENTE em formato JSON válido (sem texto extra fora do JSON):
       enrichSocial = true,
       provider = 'auto',
       onlyWithoutOwnSite = false,
+      area: rawArea,
     } = req.body || {};
     const cleanNiche = typeof niche === 'string' ? niche.trim() : '';
-    const cleanCity = typeof city === 'string' ? city.trim() : '';
+    const parsedArea = parseMapSearchArea(rawArea);
+    const cleanCity =
+      typeof city === 'string' && city.trim()
+        ? city.trim()
+        : parsedArea
+        ? 'Área selecionada no mapa'
+        : '';
     const targetCount = Math.min(20, Math.max(5, parseInt(String(maxResults), 10) || 15));
     const requestedProvider = String(provider || 'auto').trim().toLowerCase();
 
-    if (!cleanNiche || !cleanCity) {
+    if (!cleanNiche || (!cleanCity && !parsedArea)) {
       return res.status(400).json({
-        error: 'Informe o nicho/segmento e a cidade para pesquisar empresas.',
+        error: 'Informe o nicho/segmento e a cidade (ou desenhe uma área no mapa) para pesquisar empresas.',
       });
     }
 
-    const textQuery = `${cleanNiche} em ${cleanCity}`;
+    const areaCenter =
+      parsedArea?.type === 'circle'
+        ? { lat: parsedArea.lat, lng: parsedArea.lng, zoom: parsedArea.radiusMeters <= 1500 ? 15 : parsedArea.radiusMeters <= 5000 ? 14 : 12 }
+        : parsedArea?.type === 'bounds'
+        ? {
+            lat: (parsedArea.south + parsedArea.north) / 2,
+            lng: (parsedArea.west + parsedArea.east) / 2,
+            zoom: Math.max(11, Math.min(16, Math.round(13 - Math.log2(Math.max(0.01, Math.max(parsedArea.north - parsedArea.south, parsedArea.east - parsedArea.west) / 0.08))))),
+          }
+        : null;
+
+    const textQuery =
+      parsedArea && (!city || !String(city).trim())
+        ? cleanNiche
+        : `${cleanNiche} em ${cleanCity}`;
     const mapsKey = getGoogleMapsApiKey();
     const serperKey = getSerperApiKey();
     const geminiKey = getGoogleApiKey();
@@ -1103,9 +1188,14 @@ Responda ESTRITAMENTE em formato JSON válido (sem texto extra fora do JSON):
         longitude?: number;
       }>
     ) => {
-      const filtered = onlyWithoutOwnSite
-        ? rawItems.filter((item) => !hasOwnWebsite(item.website))
+      const spatiallyMatched = parsedArea
+        ? rawItems.filter((item) => isPointInsideArea(item.latitude, item.longitude, parsedArea))
         : rawItems;
+      const baseItems = parsedArea && spatiallyMatched.length > 0 ? spatiallyMatched : rawItems;
+
+      const filtered = onlyWithoutOwnSite
+        ? baseItems.filter((item) => !hasOwnWebsite(item.website))
+        : baseItems;
 
       const sliced = filtered.slice(0, targetCount);
 
@@ -1162,6 +1252,28 @@ Responda ESTRITAMENTE em formato JSON válido (sem texto extra fora do JSON):
         'places.businessStatus',
       ].join(',');
 
+      const placesBody: Record<string, any> = {
+        textQuery: parsedArea ? cleanNiche : textQuery,
+        languageCode: 'pt-BR',
+        regionCode: 'BR',
+        pageSize: onlyWithoutOwnSite ? 20 : targetCount,
+      };
+      if (parsedArea?.type === 'bounds') {
+        placesBody.locationRestriction = {
+          rectangle: {
+            low: { latitude: parsedArea.south, longitude: parsedArea.west },
+            high: { latitude: parsedArea.north, longitude: parsedArea.east },
+          },
+        };
+      } else if (parsedArea?.type === 'circle') {
+        placesBody.locationBias = {
+          circle: {
+            center: { latitude: parsedArea.lat, longitude: parsedArea.lng },
+            radius: parsedArea.radiusMeters,
+          },
+        };
+      }
+
       const placesRes = await withTimeout(
         fetch('https://places.googleapis.com/v1/places:searchText', {
           method: 'POST',
@@ -1170,12 +1282,7 @@ Responda ESTRITAMENTE em formato JSON válido (sem texto extra fora do JSON):
             'X-Goog-Api-Key': mapsKey,
             'X-Goog-FieldMask': fieldMask,
           },
-          body: JSON.stringify({
-            textQuery,
-            languageCode: 'pt-BR',
-            regionCode: 'BR',
-            pageSize: onlyWithoutOwnSite ? 20 : targetCount,
-          }),
+          body: JSON.stringify(placesBody),
         }),
         20000
       );
@@ -1228,6 +1335,16 @@ Responda ESTRITAMENTE em formato JSON válido (sem texto extra fora do JSON):
         );
       }
 
+      const serperBody: Record<string, any> = {
+        q: parsedArea ? cleanNiche : textQuery,
+        gl: 'br',
+        hl: 'pt-br',
+        num: onlyWithoutOwnSite ? 20 : Math.max(10, targetCount),
+      };
+      if (areaCenter) {
+        serperBody.ll = `@${areaCenter.lat.toFixed(5)},${areaCenter.lng.toFixed(5)},${areaCenter.zoom}z`;
+      }
+
       const serperRes = await withTimeout(
         fetch('https://google.serper.dev/maps', {
           method: 'POST',
@@ -1235,12 +1352,7 @@ Responda ESTRITAMENTE em formato JSON válido (sem texto extra fora do JSON):
             'Content-Type': 'application/json',
             'X-API-KEY': serperKey,
           },
-          body: JSON.stringify({
-            q: textQuery,
-            gl: 'br',
-            hl: 'pt-br',
-            num: onlyWithoutOwnSite ? 20 : Math.max(10, targetCount),
-          }),
+          body: JSON.stringify(serperBody),
         }),
         20000
       );
@@ -1302,7 +1414,9 @@ Responda ESTRITAMENTE em formato JSON válido (sem texto extra fora do JSON):
         const osmPlaces = await searchOpenStreetMap(
           cleanNiche,
           cleanCity,
-          onlyWithoutOwnSite ? 20 : targetCount
+          onlyWithoutOwnSite ? 20 : targetCount,
+          fetch,
+          parsedArea
         );
         const mapped = osmPlaces.map((p) => ({
           id: p.id,
@@ -1351,8 +1465,12 @@ Responda ESTRITAMENTE em formato JSON válido (sem texto extra fora do JSON):
         );
       }
 
+      const areaHint = areaCenter
+        ? ` próxima às coordenadas (${areaCenter.lat.toFixed(4)}, ${areaCenter.lng.toFixed(4)})`
+        : '';
+
       const prompt = `Você é um pesquisador comercial B2B especialista em localizar empresas reais listadas no Google Maps e na web brasileira.
-Use a Busca do Google para encontrar até ${targetCount} empresas, clínicas, escritórios ou estabelecimentos REAIS correspondentes à busca: "${textQuery}".
+Use a Busca do Google para encontrar até ${targetCount} empresas, clínicas, escritórios ou estabelecimentos REAIS correspondentes à busca: "${textQuery}"${areaHint}.
 
 REGRAS OBRIGATÓRIAS:
 1. Retorne APENAS empresas REAIS encontradas na Busca do Google em ${cleanCity}.
@@ -1443,7 +1561,7 @@ Responda ESTRITAMENTE em formato JSON válido:
         const result = await runOpenStreetMap();
         if (result.data.length === 0) {
           return res.status(404).json({
-            error: `Nenhuma empresa encontrada no OpenStreetMap para "${textQuery}". Tente outra cidade/nicho ou use Serper/Google Places.`,
+            error: `Nenhuma empresa encontrada no OpenStreetMap para "${textQuery}". Tente ampliar o raio/área no mapa ou usar Serper/Google Places.`,
           });
         }
         return res.json({ success: true, query: textQuery, ...result });
@@ -1459,12 +1577,18 @@ Responda ESTRITAMENTE em formato JSON válido:
         return res.json({ success: true, query: textQuery, ...result });
       }
 
-      // Automatic smart cascade: Google Places -> Serper Maps -> Gemini Search -> OpenStreetMap (free fallback!)
+      // Automatic smart cascade:
+      // When user drew an area on the map, prefer geocoded engines (Places -> Serper -> OpenStreetMap -> Gemini)
       const autoOrder: Array<() => Promise<any>> = [];
       if (mapsKey) autoOrder.push(runPlacesApi);
       if (serperKey) autoOrder.push(runSerperMaps);
-      if (geminiKey) autoOrder.push(runGeminiSearch);
-      autoOrder.push(runOpenStreetMap);
+      if (parsedArea) {
+        autoOrder.push(runOpenStreetMap);
+        if (geminiKey) autoOrder.push(runGeminiSearch);
+      } else {
+        if (geminiKey) autoOrder.push(runGeminiSearch);
+        autoOrder.push(runOpenStreetMap);
+      }
 
       let lastErr: any = null;
       for (const runner of autoOrder) {
@@ -1485,7 +1609,7 @@ Responda ESTRITAMENTE em formato JSON válido:
       }
 
       return res.status(404).json({
-        error: `Nenhuma empresa encontrada para "${textQuery}". Tente outro termo ou desmarque o filtro "Apenas sem site próprio".`,
+        error: `Nenhuma empresa encontrada para "${textQuery}". Tente ampliar o raio/área ou desmarcar "Apenas sem site próprio".`,
       });
     } catch (err: any) {
       const apiErr = err instanceof GoogleApiError ? err : classifyGoogleError(err);

@@ -1,5 +1,5 @@
 import { ensureSupabaseClient } from './supabase';
-import { AdLibraryItem, MapsProspect, MapsSearchEngine } from '../types';
+import { AdLibraryItem, MapSearchArea, MapsProspect, MapsSearchEngine } from '../types';
 
 export interface GroundingSource {
   title: string;
@@ -240,6 +240,7 @@ export const ApiService = {
     enrichSocial?: boolean;
     provider?: 'auto' | MapsSearchEngine;
     onlyWithoutOwnSite?: boolean;
+    area?: MapSearchArea;
   }): Promise<MapsSearchResult> {
     let authTimer: ReturnType<typeof setTimeout> | undefined;
     const headers = await Promise.race([

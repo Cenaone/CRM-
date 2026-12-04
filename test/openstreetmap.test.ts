@@ -34,4 +34,35 @@ describe('OpenStreetMap search', () => {
     const second = await searchOpenStreetMap('Padaria','Niterói, RJ',5,fakeFetch as typeof fetch);
     assert.equal(calls,2); assert.deepEqual(first,second);
   });
+  it('supports interactive circle and bounding-box map searches with size limits', () => {
+    const circleQuery = buildOsmQuery('Clínica Odontológica', '', 12, {
+      type: 'circle',
+      lat: -23.5505,
+      lng: -46.6333,
+      radiusMeters: 3000,
+    });
+    assert.ok(circleQuery.includes('nwr(around:3000,-23.550500,-46.633300)'));
+    assert.ok(circleQuery.includes('"amenity"="dentist"'));
+    assert.ok(circleQuery.includes('out center 12'));
+
+    const boundsQuery = buildOsmQuery('Academia', '', 15, {
+      type: 'bounds',
+      south: -23.6,
+      west: -46.7,
+      north: -23.5,
+      east: -46.6,
+    });
+    assert.ok(boundsQuery.includes('nwr(-23.600000,-46.700000,-23.500000,-46.600000)'));
+    assert.ok(boundsQuery.includes('"leisure"="fitness_centre"'));
+
+    assert.throws(() =>
+      buildOsmQuery('Academia', '', 15, {
+        type: 'bounds',
+        south: -25,
+        west: -48,
+        north: -22,
+        east: -44,
+      })
+    );
+  });
 });

@@ -1,4 +1,4 @@
-import type { MapsProspect } from '../src/types.js';
+import type { MapSearchArea, MapsProspect } from '../src/types.js';
 
 export class OsmError extends Error {
   constructor(message: string, public status = 503) { super(message); }
@@ -11,27 +11,64 @@ const categories: Array<[RegExp, string[]]> = [
   [/odont|dentist/, ['["amenity"="dentist"]', '["healthcare"="dentist"]']],
   [/seguro/, ['["office"="insurance"]']],
   [/imobil|corretor.*imov/, ['["office"="estate_agent"]']],
+  [/barbear|barber/, ['["shop"="hairdresser"]', '["shop"="barber"]']],
   [/estetic|beleza|cabeleireir|salao/, ['["shop"="beauty"]', '["shop"="hairdresser"]']],
-  [/restaurante/, ['["amenity"="restaurant"]']],
+  [/pizzar/, ['["amenity"="restaurant"]["cuisine"~"pizza",i]', '["amenity"="fast_food"]["cuisine"~"pizza",i]']],
+  [/cafe|cafeteria/, ['["amenity"="cafe"]']],
+  [/restaurante|lanchonete|hamburguer/, ['["amenity"="restaurant"]', '["amenity"="fast_food"]']],
   [/farmacia|drogaria/, ['["amenity"="pharmacy"]']],
-  [/supermercado/, ['["shop"="supermarket"]']],
-  [/academia/, ['["leisure"="fitness_centre"]']],
-  [/clinica|medic/, ['["amenity"="clinic"]', '["amenity"="doctors"]', '["healthcare"="clinic"]']],
-  [/advog/, ['["office"="lawyer"]']],
-  [/hotel/, ['["tourism"="hotel"]']],
-  [/padaria/, ['["shop"="bakery"]']],
+  [/supermercado|mercado/, ['["shop"="supermarket"]', '["shop"="convenience"]']],
+  [/academia|crossfit|pilates|fitness/, ['["leisure"="fitness_centre"]', '["leisure"="sports_centre"]']],
+  [/clinica|medic|fisioterap|psicolog/, ['["amenity"="clinic"]', '["amenity"="doctors"]', '["healthcare"="clinic"]']],
+  [/advog|juridic/, ['["office"="lawyer"]']],
+  [/contabil|contador/, ['["office"="accountant"]']],
+  [/hotel|pousada/, ['["tourism"="hotel"]', '["tourism"="guest_house"]']],
+  [/padaria|confeitaria/, ['["shop"="bakery"]']],
   [/pet|veterin/, ['["shop"="pet"]', '["amenity"="veterinary"]']],
+  [/oficina|mecanic|autopec|auto\s*center/, ['["shop"="car_repair"]']],
+  [/otica|oculos/, ['["shop"="optician"]']],
+  [/escola|colegio|curso|idioma/, ['["amenity"="school"]', '["amenity"="language_school"]']],
+  [/arquitet|engenh/, ['["office"="architect"]']],
 ];
 const states = new Set('AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO'.split(' '));
-export function buildOsmQuery(niche: string, city: string, count: number) {
-  if (!niche.trim() || niche.length > 100 || !city.trim() || city.length > 100) throw new OsmError('Informe o segmento e a cidade (até 100 caracteres).', 400);
+
+export function buildOsmQuery(niche: string, city: string, count: number, area?: MapSearchArea) {
+  if (!niche.trim() || niche.length > 100) {
+    throw new OsmError('Informe o segmento/nicho (até 100 caracteres).', 400);
+  }
+  const filters = categories.find(([pattern]) => pattern.test(normalize(niche)))?.[1] || [`["name"~${quote(accented(niche.trim()))},i]`];
+  const limit = Math.min(20, Math.max(1, Math.floor(count) || 15));
+
+  if (area?.type === 'circle') {
+    const { lat, lng, radiusMeters } = area;
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+      throw new OsmError('Coordenadas do círculo inválidas.', 400);
+    }
+    const radius = Math.min(25000, Math.max(200, Math.round(radiusMeters || 2000)));
+    return `[out:json][timeout:25][maxsize:33554432];(${filters.map(f => `nwr(around:${radius},${lat.toFixed(6)},${lng.toFixed(6)})${f}["name"];`).join('')});out center ${limit};`;
+  }
+
+  if (area?.type === 'bounds') {
+    const { south, west, north, east } = area;
+    if (
+      !Number.isFinite(south) || !Number.isFinite(west) || !Number.isFinite(north) || !Number.isFinite(east) ||
+      south >= north || west >= east || Math.abs(south) > 90 || Math.abs(north) > 90 || Math.abs(west) > 180 || Math.abs(east) > 180
+    ) {
+      throw new OsmError('Área retangular do mapa inválida.', 400);
+    }
+    if (north - south > 0.65 || east - west > 0.65) {
+      throw new OsmError('Aproxime um pouco mais o zoom ou desenhe uma área menor no mapa (máx. ~60 km) para buscar.', 400);
+    }
+    const bbox = `${south.toFixed(6)},${west.toFixed(6)},${north.toFixed(6)},${east.toFixed(6)}`;
+    return `[out:json][timeout:25][maxsize:33554432];(${filters.map(f => `nwr(${bbox})${f}["name"];`).join('')});out center ${limit};`;
+  }
+
+  if (!city.trim() || city.length > 100) throw new OsmError('Informe o segmento e a cidade (até 100 caracteres).', 400);
   const match = city.trim().match(/^(.*?)[,\s/\-]+([A-Za-z]{2})$/);
   const uf = match?.[2].toUpperCase();
   const cityName = uf && states.has(uf) ? match![1].trim() : city.trim();
   if (cityName.length < 2) throw new OsmError('Informe o nome da cidade e a UF, por exemplo Maricá, RJ.', 400);
   const scope = uf && states.has(uf) ? `area["ISO3166-2"="BR-${uf}"]["admin_level"="4"]->.region;` : 'area["ISO3166-1"="BR"]["admin_level"="2"]->.region;';
-  const filters = categories.find(([pattern]) => pattern.test(normalize(niche)))?.[1] || [`["name"~${quote(accented(niche.trim()))},i]`];
-  const limit = Math.min(20, Math.max(1, Math.floor(count) || 15));
   return `[out:json][timeout:25][maxsize:33554432];${scope}area["name"=${quote(cityName)}]["admin_level"="8"](area.region)->.city;(${filters.map(f => `nwr(area.city)${f}["name"];`).join('')});out center ${limit};`;
 }
 function safeWebsite(value: unknown): string {
@@ -48,14 +85,14 @@ export function parseOsmResults(elements: any[], niche: string, city: string): M
     const instagram = String(t['contact:instagram'] || t.instagram || '').trim();
     const handle = instagram.replace(/^https?:\/\/(www\.)?instagram\.com\//i, '').replace(/^@/, '').replace(/\/$/, '');
     const validHandle = /^[a-zA-Z0-9._]{1,30}$/.test(handle) ? handle : '';
-    return [{ id: `osm-${e.type}-${e.id}`, name, category: niche, phone: String(t['contact:phone'] || t.phone || ''), website: safeWebsite(t['contact:website'] || t.website), socialHandle: validHandle ? `@${validHandle}` : '', socialUrl: validHandle ? `https://www.instagram.com/${validHandle}/` : '', address: [t['addr:street'],t['addr:housenumber'],t['addr:suburb'],t['addr:city']].filter(Boolean).join(', '), city, latitude: lat, longitude: lon, googleMapsUrl: `https://www.openstreetmap.org/${e.type}/${e.id}`, importedToCrm: false }];
+    return [{ id: `osm-${e.type}-${e.id}`, name, category: niche, phone: String(t['contact:phone'] || t.phone || ''), website: safeWebsite(t['contact:website'] || t.website), socialHandle: validHandle ? `@${validHandle}` : '', socialUrl: validHandle ? `https://www.instagram.com/${validHandle}/` : '', address: [t['addr:street'],t['addr:housenumber'],t['addr:suburb'],t['addr:city']].filter(Boolean).join(', '), city: String(t['addr:city'] || city || 'Área selecionada'), latitude: lat, longitude: lon, googleMapsUrl: `https://www.openstreetmap.org/${e.type}/${e.id}`, importedToCrm: false }];
   });
 }
 const cache = new Map<string, { expires: number; data: MapsProspect[] }>();
 let pending: Promise<unknown> | null = null;
 let nextRequest = 0;
-export async function searchOpenStreetMap(niche: string, city: string, count: number, fetchImpl: typeof fetch = fetch) {
-  const query = buildOsmQuery(niche, city, count);
+export async function searchOpenStreetMap(niche: string, city: string, count: number, fetchImpl: typeof fetch = fetch, area?: MapSearchArea) {
+  const query = buildOsmQuery(niche, city, count, area);
   const hit = cache.get(query); if (hit && hit.expires > Date.now()) return hit.data;
   if (pending || Date.now() < nextRequest) throw new OsmError('A busca pública está ocupada. Aguarde 10 segundos antes de tentar novamente.', 429);
   const job = (async () => {
