@@ -41,8 +41,9 @@ Este documento descreve a arquitetura de autenticação, migrações de banco de
 | `SUPABASE_SERVICE_ROLE_KEY` | **Privado (Servidor apenas)** | *Opcional*: apenas para rotas administrativas | Vercel (Server Env Vars) & `.env` |
 | `GEMINI_API_KEY` (ou `GOOGLE_API_KEY`) | **Privado (Servidor apenas)** | Token da API do Google Gemini (usado nas consultas com Google Search Grounding) | Vercel (Server Env Vars) & `.env` |
 | `GEMINI_MODEL` | **Privado (Opcional)** | Modelo Gemini padrão (`gemini-3.8-flash`) | Vercel (Server Env Vars) & `.env` |
-| `VITE_GOOGLE_MAPS_API_KEY` | **Público (Browser — restringir por domínio)** | Chave da **Maps JavaScript API** para o mapa interativo | Vercel (Prod, Preview, Dev) & `.env` |
-| `GOOGLE_MAPS_API_KEY` | **Privado (Servidor apenas)** | Chave da **Places API (New)** para busca de empresas no Google Maps | Vercel (Server Env Vars) & `.env` |
+| `SERPER_API_KEY` | **Privado (Servidor apenas)** | Chave da [Serper.dev](https://serper.dev) (2.500 buscas reais no Google Maps grátis sem cartão e sem gastar IA) | Vercel (Server Env Vars) & `.env` |
+| `VITE_GOOGLE_MAPS_API_KEY` | **Público (Browser — restringir por domínio)** | Chave da **Maps JavaScript API** para o mapa interativo (opcional: sem ela, usa Leaflet/OpenStreetMap grátis) | Vercel (Prod, Preview, Dev) & `.env` |
+| `GOOGLE_MAPS_API_KEY` | **Privado (Servidor apenas)** | Chave da **Places API (New)** para busca oficial de empresas no Google Maps | Vercel (Server Env Vars) & `.env` |
 | `APP_URL` | **Público/Privado** | URL canônica da aplicação (`https://seu-crm.vercel.app`) | Vercel (Prod, Preview, Dev) & `.env` |
 
 > **Atenção**: Nunca commite valores reais de chaves no Git. O arquivo `.gitignore` já bloqueia `.env*` (exceto `.env.example`).

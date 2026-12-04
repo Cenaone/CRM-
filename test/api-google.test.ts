@@ -7,6 +7,9 @@ import app from '../api/index.js';
 import {
   getGoogleApiKey,
   getGoogleMapsApiKey,
+  getSerperApiKey,
+  hasOwnWebsite,
+  extractInstagramFromUrl,
   extractJsonFromText,
   isPrivateOrReservedIp,
   isSafePublicUrl,
@@ -60,6 +63,23 @@ describe('4. Vercel API & Google Token Integration Tests', () => {
     }
   });
 
+  it('should distinguish real websites from Instagram/Linktree/WhatsApp links', () => {
+    assert.strictEqual(hasOwnWebsite('https://clinicaexemplo.com.br'), true);
+    assert.strictEqual(hasOwnWebsite('https://www.instagram.com/clinica_sp/'), false);
+    assert.strictEqual(hasOwnWebsite('https://linktr.ee/clinica_sp'), false);
+    assert.strictEqual(hasOwnWebsite('https://wa.me/5511999999999'), false);
+    assert.strictEqual(hasOwnWebsite(''), false);
+
+    assert.deepStrictEqual(extractInstagramFromUrl('https://www.instagram.com/zensegurosbr/'), {
+      socialHandle: '@zensegurosbr',
+      socialUrl: 'https://www.instagram.com/zensegurosbr/',
+    });
+    assert.deepStrictEqual(extractInstagramFromUrl('https://instagram.com/reel/abc123/'), {
+      socialHandle: '',
+      socialUrl: '',
+    });
+  });
+
   it('should parse raw, markdown-fenced, and embedded JSON payloads', () => {
     assert.deepStrictEqual(extractJsonFromText('{"ok":true}'), { ok: true });
     assert.deepStrictEqual(
@@ -74,11 +94,14 @@ describe('4. Vercel API & Google Token Integration Tests', () => {
   it('should serve /api/health and /api/config/public without leaking private server secrets', async () => {
     const prevGoogle = process.env.GOOGLE_API_KEY;
     const prevMaps = process.env.GOOGLE_MAPS_API_KEY;
+    const prevSerper = process.env.SERPER_API_KEY;
     process.env.GOOGLE_API_KEY = 'AIzaSySecretTestKeyForCheck';
     process.env.GOOGLE_MAPS_API_KEY = 'AIzaSyPrivateServerMapsKey999';
+    process.env.SERPER_API_KEY = 'serper_secret_key_777';
 
     try {
       assert.strictEqual(getGoogleMapsApiKey(), 'AIzaSyPrivateServerMapsKey999');
+      assert.strictEqual(getSerperApiKey(), 'serper_secret_key_777');
 
       await withServer(async (baseUrl) => {
         const healthRes = await fetch(`${baseUrl}/api/health`);
@@ -88,20 +111,26 @@ describe('4. Vercel API & Google Token Integration Tests', () => {
         assert.strictEqual(healthJson.geminiConfigured, true);
         assert.strictEqual(healthJson.googleTokenConfigured, true);
         assert.strictEqual(healthJson.googleMapsConfigured, true);
+        assert.strictEqual(healthJson.serperConfigured, true);
+        assert.strictEqual(healthJson.osmAvailable, true);
         assert.strictEqual(JSON.stringify(healthJson).includes('AIzaSySecretTestKeyForCheck'), false);
         assert.strictEqual(JSON.stringify(healthJson).includes('AIzaSyPrivateServerMapsKey999'), false);
+        assert.strictEqual(JSON.stringify(healthJson).includes('serper_secret_key_777'), false);
 
         const configRes = await fetch(`${baseUrl}/api/config/public`);
         assert.strictEqual(configRes.status, 200);
         const configText = await configRes.text();
         assert.strictEqual(configText.includes('AIzaSySecretTestKeyForCheck'), false);
         assert.strictEqual(configText.includes('AIzaSyPrivateServerMapsKey999'), false);
+        assert.strictEqual(configText.includes('serper_secret_key_777'), false);
       });
     } finally {
       if (prevGoogle === undefined) delete process.env.GOOGLE_API_KEY;
       else process.env.GOOGLE_API_KEY = prevGoogle;
       if (prevMaps === undefined) delete process.env.GOOGLE_MAPS_API_KEY;
       else process.env.GOOGLE_MAPS_API_KEY = prevMaps;
+      if (prevSerper === undefined) delete process.env.SERPER_API_KEY;
+      else process.env.SERPER_API_KEY = prevSerper;
     }
   });
 

@@ -15,6 +15,8 @@ export interface MapsData {
   longitude?: number;
 }
 
+export type MapsSearchEngine = 'places_api' | 'serper' | 'osm' | 'google_search_gemini';
+
 export interface MapsProspect {
   id: string;
   googlePlaceId?: string;
@@ -22,6 +24,7 @@ export interface MapsProspect {
   category: string;
   phone: string;
   website: string;
+  hasOwnWebsite?: boolean;
   socialHandle: string;
   socialUrl?: string;
   address: string;
@@ -42,7 +45,7 @@ export interface MapsProspectReport {
   niche: string;
   city: string;
   query: string;
-  engine: 'places_api' | 'google_search_gemini';
+  engine: MapsSearchEngine;
   totalResults: number;
   createdAt: string;
   prospects: MapsProspect[];

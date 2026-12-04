@@ -101,7 +101,10 @@ export const MapsCloudService = {
         niche: r.niche,
         city: r.city,
         query: r.query,
-        engine: r.engine === 'google_search_gemini' ? 'google_search_gemini' : 'places_api',
+        engine:
+          r.engine === 'google_search_gemini' || r.engine === 'serper' || r.engine === 'osm'
+            ? r.engine
+            : 'places_api',
         totalResults: r.total_results ?? (byReport.get(r.id)?.length || 0),
         createdAt: r.created_at,
         prospects: byReport.get(r.id) || [],
@@ -136,7 +139,7 @@ export const MapsCloudService = {
         return { report: localFallback, syncedToCloud: false };
       }
 
-      const { data: insertedReport, error: repErr } = await client
+      let { data: insertedReport, error: repErr } = await client
         .from('maps_prospect_reports')
         .insert({
           user_id: userId,
@@ -149,6 +152,25 @@ export const MapsCloudService = {
         })
         .select('*')
         .single();
+
+      // Compatibility fallback if existing DB check constraint only allows places_api / google_search_gemini
+      if (repErr && (report.engine === 'serper' || report.engine === 'osm')) {
+        const retry = await client
+          .from('maps_prospect_reports')
+          .insert({
+            user_id: userId,
+            title: report.title,
+            niche: report.niche,
+            city: report.city,
+            query: report.query,
+            engine: 'places_api',
+            total_results: report.prospects.length,
+          })
+          .select('*')
+          .single();
+        insertedReport = retry.data;
+        repErr = retry.error;
+      }
 
       if (repErr || !insertedReport) {
         const existing = readLocalReports();

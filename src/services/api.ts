@@ -1,5 +1,5 @@
 import { ensureSupabaseClient } from './supabase';
-import { AdLibraryItem, MapsProspect } from '../types';
+import { AdLibraryItem, MapsProspect, MapsSearchEngine } from '../types';
 
 export interface GroundingSource {
   title: string;
@@ -8,7 +8,7 @@ export interface GroundingSource {
 
 export interface MapsSearchResult {
   prospects: MapsProspect[];
-  engine: 'places_api' | 'google_search_gemini';
+  engine: MapsSearchEngine;
   query: string;
   sources?: GroundingSource[];
 }
@@ -238,6 +238,8 @@ export const ApiService = {
     city: string;
     maxResults?: number;
     enrichSocial?: boolean;
+    provider?: 'auto' | MapsSearchEngine;
+    onlyWithoutOwnSite?: boolean;
   }): Promise<MapsSearchResult> {
     const headers = await getAuthHeaders();
     const res = await fetch('/api/maps/search', {
@@ -248,14 +250,21 @@ export const ApiService = {
 
     const payload = await parseApiResponse<{
       data?: MapsProspect[];
-      engine?: 'places_api' | 'google_search_gemini';
+      engine?: MapsSearchEngine;
       query?: string;
       sources?: GroundingSource[];
     }>(res, 'Falha ao buscar empresas no Google Maps');
 
+    const engine: MapsSearchEngine =
+      payload.engine === 'serper' ||
+      payload.engine === 'osm' ||
+      payload.engine === 'google_search_gemini'
+        ? payload.engine
+        : 'places_api';
+
     return {
       prospects: payload.data || [],
-      engine: payload.engine === 'google_search_gemini' ? 'google_search_gemini' : 'places_api',
+      engine,
       query: payload.query || `${params.niche} em ${params.city}`,
       sources: payload.sources || [],
     };

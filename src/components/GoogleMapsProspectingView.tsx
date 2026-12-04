@@ -21,7 +21,7 @@ import {
   FolderOpen,
   Building2,
 } from 'lucide-react';
-import { Lead, MapsProspect, MapsProspectReport } from '../types';
+import { Lead, MapsProspect, MapsProspectReport, MapsSearchEngine } from '../types';
 import { ApiService, GroundingSource } from '../services/api';
 import { MapsCloudService } from '../services/mapsSupabase';
 import { createWhatsAppWebUrl, formatRelativeDate } from '../utils/formatters';
@@ -38,9 +38,18 @@ interface SelectableProspect extends MapsProspect {
 declare global {
   interface Window {
     google?: any;
+    L?: any;
     __adleadMapsPromise?: Promise<any>;
+    __adleadLeafletPromise?: Promise<any>;
   }
 }
+
+const ENGINE_LABELS: Record<MapsSearchEngine, string> = {
+  places_api: 'Google Places API (Oficial)',
+  serper: 'Serper.dev (Google Maps)',
+  osm: 'OpenStreetMap (100% Grátis)',
+  google_search_gemini: 'Google Search (Gemini IA)',
+};
 
 function loadGoogleMapsScript(apiKey: string): Promise<any> {
   if (typeof window === 'undefined') return Promise.reject(new Error('No window'));
@@ -66,6 +75,38 @@ function loadGoogleMapsScript(apiKey: string): Promise<any> {
   return window.__adleadMapsPromise;
 }
 
+function loadLeaflet(): Promise<any> {
+  if (typeof window === 'undefined') return Promise.reject(new Error('No window'));
+  if (window.L) return Promise.resolve(window.L);
+  if (window.__adleadLeafletPromise) return window.__adleadLeafletPromise;
+
+  window.__adleadLeafletPromise = new Promise((resolve, reject) => {
+    if (!document.getElementById('adlead-leaflet-css')) {
+      const link = document.createElement('link');
+      link.id = 'adlead-leaflet-css';
+      link.rel = 'stylesheet';
+      link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
+      document.head.appendChild(link);
+    }
+
+    const script = document.createElement('script');
+    script.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
+    script.async = true;
+    script.defer = true;
+    script.onload = () => {
+      if (window.L) resolve(window.L);
+      else reject(new Error('Leaflet não inicializou.'));
+    };
+    script.onerror = () => {
+      window.__adleadLeafletPromise = undefined;
+      reject(new Error('Falha ao carregar mapa gratuito (Leaflet/OpenStreetMap).'));
+    };
+    document.head.appendChild(script);
+  });
+
+  return window.__adleadLeafletPromise;
+}
+
 function escapeCsvCell(value: string | number | undefined): string {
   const str = value == null ? '' : String(value);
   if (/[",\n\r;]/.test(str)) {
@@ -84,9 +125,11 @@ export const GoogleMapsProspectingView: React.FC<GoogleMapsProspectingViewProps>
   const [niche, setNiche] = useState('Clínica Odontológica');
   const [city, setCity] = useState('São Paulo, SP');
   const [maxResults, setMaxResults] = useState(15);
+  const [selectedProvider, setSelectedProvider] = useState<'auto' | MapsSearchEngine>('auto');
+  const [onlyWithoutOwnSite, setOnlyWithoutOwnSite] = useState(false);
   const [isSearching, setIsSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
-  const [engineUsed, setEngineUsed] = useState<'places_api' | 'google_search_gemini' | null>(null);
+  const [engineUsed, setEngineUsed] = useState<MapsSearchEngine | null>(null);
   const [searchSources, setSearchSources] = useState<GroundingSource[]>([]);
 
   // Results & selection
@@ -104,11 +147,12 @@ export const GoogleMapsProspectingView: React.FC<GoogleMapsProspectingViewProps>
   const [cloudWarning, setCloudWarning] = useState<string | null>(null);
   const [isSavingReport, setIsSavingReport] = useState(false);
 
-  // Interactive Google Maps canvas
+  // Interactive Map canvas (Google Maps JS when key configured, or free Leaflet + OpenStreetMap!)
   const [mapsBrowserKey, setMapsBrowserKey] = useState('');
   const [mapLoadError, setMapLoadError] = useState<string | null>(null);
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapInstanceRef = useRef<any>(null);
+  const mapTypeRef = useRef<'google' | 'leaflet' | null>(null);
   const markersRef = useRef<any[]>([]);
 
   const existingPlaceIds = new Set(
@@ -135,69 +179,125 @@ export const GoogleMapsProspectingView: React.FC<GoogleMapsProspectingViewProps>
     };
   }, []);
 
-  // Render interactive Google Map markers when prospects + browser key exist
+  // Render interactive map markers (Google Maps JS if key present, otherwise free Leaflet/OpenStreetMap)
   const geocodedProspects = prospects.filter(
     (p) => typeof p.latitude === 'number' && typeof p.longitude === 'number'
   );
 
   useEffect(() => {
-    if (!mapsBrowserKey || geocodedProspects.length === 0 || !mapContainerRef.current) return;
+    if (geocodedProspects.length === 0 || !mapContainerRef.current) return;
     let cancelled = false;
 
-    loadGoogleMapsScript(mapsBrowserKey)
-      .then((google) => {
-        if (cancelled || !mapContainerRef.current) return;
-        setMapLoadError(null);
+    const first = geocodedProspects[0];
 
-        const first = geocodedProspects[0];
-        const center = { lat: first.latitude!, lng: first.longitude! };
+    if (mapsBrowserKey) {
+      loadGoogleMapsScript(mapsBrowserKey)
+        .then((google) => {
+          if (cancelled || !mapContainerRef.current) return;
+          setMapLoadError(null);
 
-        if (!mapInstanceRef.current) {
-          mapInstanceRef.current = new google.maps.Map(mapContainerRef.current, {
-            center,
-            zoom: 12,
-            mapTypeControl: false,
-            streetViewControl: false,
-            fullscreenControl: true,
-          });
-        }
+          if (mapTypeRef.current === 'leaflet' && mapInstanceRef.current) {
+            mapInstanceRef.current.remove();
+            mapInstanceRef.current = null;
+          }
 
-        const map = mapInstanceRef.current;
+          const center = { lat: first.latitude!, lng: first.longitude! };
+          if (!mapInstanceRef.current || mapTypeRef.current !== 'google') {
+            mapInstanceRef.current = new google.maps.Map(mapContainerRef.current, {
+              center,
+              zoom: 12,
+              mapTypeControl: false,
+              streetViewControl: false,
+              fullscreenControl: true,
+            });
+            mapTypeRef.current = 'google';
+          }
 
-        // Clear old markers
-        for (const m of markersRef.current) {
-          m.setMap(null);
-        }
-        markersRef.current = [];
+          const map = mapInstanceRef.current;
+          for (const m of markersRef.current) {
+            if (typeof m.setMap === 'function') m.setMap(null);
+          }
+          markersRef.current = [];
 
-        const bounds = new google.maps.LatLngBounds();
+          const bounds = new google.maps.LatLngBounds();
+          for (const p of geocodedProspects) {
+            const pos = { lat: p.latitude!, lng: p.longitude! };
+            bounds.extend(pos);
+            const marker = new google.maps.Marker({ position: pos, map, title: p.name });
+            marker.addListener('click', () => setActiveProspectId(p.id));
+            markersRef.current.push(marker);
+          }
 
-        for (const p of geocodedProspects) {
-          const pos = { lat: p.latitude!, lng: p.longitude! };
-          bounds.extend(pos);
-          const marker = new google.maps.Marker({
-            position: pos,
-            map,
-            title: p.name,
-          });
-          marker.addListener('click', () => {
-            setActiveProspectId(p.id);
-          });
-          markersRef.current.push(marker);
-        }
+          if (geocodedProspects.length > 1) map.fitBounds(bounds);
+          else {
+            map.setCenter(center);
+            map.setZoom(14);
+          }
+        })
+        .catch((err) => {
+          if (!cancelled) {
+            setMapLoadError(err?.message || 'Não foi possível carregar o Google Maps.');
+          }
+        });
+    } else {
+      loadLeaflet()
+        .then((L) => {
+          if (cancelled || !mapContainerRef.current) return;
+          setMapLoadError(null);
 
-        if (geocodedProspects.length > 1) {
-          map.fitBounds(bounds);
-        } else {
-          map.setCenter(center);
-          map.setZoom(14);
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setMapLoadError(err?.message || 'Não foi possível carregar o mapa interativo.');
-        }
-      });
+          if (mapTypeRef.current === 'google') {
+            mapInstanceRef.current = null;
+            mapContainerRef.current.innerHTML = '';
+          }
+
+          if (!mapInstanceRef.current || mapTypeRef.current !== 'leaflet') {
+            mapInstanceRef.current = L.map(mapContainerRef.current, {
+              zoomControl: true,
+            }).setView([first.latitude!, first.longitude!], 12);
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+              attribution: '&copy; OpenStreetMap',
+              maxZoom: 19,
+            }).addTo(mapInstanceRef.current);
+            mapTypeRef.current = 'leaflet';
+          }
+
+          const map = mapInstanceRef.current;
+          for (const m of markersRef.current) {
+            if (typeof m.remove === 'function') m.remove();
+          }
+          markersRef.current = [];
+
+          const latLngs: [number, number][] = [];
+          for (const p of geocodedProspects) {
+            const ll: [number, number] = [p.latitude!, p.longitude!];
+            latLngs.push(ll);
+            const marker = L.circleMarker(ll, {
+              radius: 8,
+              fillColor: '#10b981',
+              color: '#064e3b',
+              weight: 2,
+              opacity: 1,
+              fillOpacity: 0.9,
+            })
+              .addTo(map)
+              .bindTooltip(p.name, { direction: 'top' });
+            marker.on('click', () => setActiveProspectId(p.id));
+            markersRef.current.push(marker);
+          }
+
+          if (latLngs.length > 1) {
+            map.fitBounds(latLngs, { padding: [24, 24] });
+          } else {
+            map.setView(latLngs[0], 14);
+          }
+          window.setTimeout(() => map.invalidateSize(), 150);
+        })
+        .catch((err) => {
+          if (!cancelled) {
+            setMapLoadError(err?.message || 'Não foi possível carregar o mapa interativo.');
+          }
+        });
+    }
 
     return () => {
       cancelled = true;
@@ -209,8 +309,12 @@ export const GoogleMapsProspectingView: React.FC<GoogleMapsProspectingViewProps>
     if (!activeProspectId || !mapInstanceRef.current) return;
     const target = prospects.find((p) => p.id === activeProspectId);
     if (target && typeof target.latitude === 'number' && typeof target.longitude === 'number') {
-      mapInstanceRef.current.panTo({ lat: target.latitude, lng: target.longitude });
-      mapInstanceRef.current.setZoom(15);
+      if (mapTypeRef.current === 'google') {
+        mapInstanceRef.current.panTo({ lat: target.latitude, lng: target.longitude });
+        mapInstanceRef.current.setZoom(15);
+      } else if (mapTypeRef.current === 'leaflet') {
+        mapInstanceRef.current.setView([target.latitude, target.longitude], 15, { animate: true });
+      }
     }
   }, [activeProspectId, prospects]);
 
@@ -234,6 +338,8 @@ export const GoogleMapsProspectingView: React.FC<GoogleMapsProspectingViewProps>
         city: cleanCity,
         maxResults,
         enrichSocial: true,
+        provider: selectedProvider,
+        onlyWithoutOwnSite,
       });
 
       const list: SelectableProspect[] = result.prospects.map((p) => ({
@@ -251,14 +357,10 @@ export const GoogleMapsProspectingView: React.FC<GoogleMapsProspectingViewProps>
       setSearchSources(result.sources || []);
       setActiveProspectId(list[0]?.id || null);
       setNotice(
-        `🎉 ${list.length} empresas encontradas para "${cleanNiche}" em ${cleanCity} (${
-          result.engine === 'places_api'
-            ? 'Google Maps Places API'
-            : 'Google Search via Gemini'
-        }).`
+        `🎉 ${list.length} empresas encontradas para "${cleanNiche}" em ${cleanCity} (${ENGINE_LABELS[result.engine]}).`
       );
     } catch (err: any) {
-      setSearchError(err?.message || 'Erro ao buscar empresas no Google Maps.');
+      setSearchError(err?.message || 'Erro ao buscar empresas.');
     } finally {
       setIsSearching(false);
     }
@@ -555,64 +657,98 @@ export const GoogleMapsProspectingView: React.FC<GoogleMapsProspectingViewProps>
               ))}
             </div>
 
-            <form onSubmit={handleSearch} className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-              <div className="md:col-span-5">
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Nicho / Tipo de Empresa:
+            <form onSubmit={handleSearch} className="space-y-3">
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+                <div className="md:col-span-4">
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Nicho / Tipo de Empresa:
+                  </label>
+                  <input
+                    type="text"
+                    value={niche}
+                    onChange={(e) => setNiche(e.target.value)}
+                    placeholder="Ex: Clínica Odontológica, Corretora de Seguros..."
+                    className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+
+                <div className="md:col-span-3">
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Cidade / Região:
+                  </label>
+                  <input
+                    type="text"
+                    value={city}
+                    onChange={(e) => setCity(e.target.value)}
+                    placeholder="Ex: São Paulo, SP"
+                    className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+
+                <div className="md:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Fonte de Busca:
+                  </label>
+                  <select
+                    value={selectedProvider}
+                    onChange={(e) => setSelectedProvider(e.target.value as 'auto' | MapsSearchEngine)}
+                    className="w-full px-2.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-xs text-slate-200 focus:outline-none focus:border-emerald-500 cursor-pointer"
+                  >
+                    <option value="auto">Automático (Melhor)</option>
+                    <option value="serper">Serper Maps (2.500 grátis)</option>
+                    <option value="places_api">Google Places (Oficial)</option>
+                    <option value="osm">OpenStreetMap (Grátis)</option>
+                    <option value="google_search_gemini">Gemini Search (IA)</option>
+                  </select>
+                </div>
+
+                <div className="md:col-span-1">
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">Qtd:</label>
+                  <select
+                    value={maxResults}
+                    onChange={(e) => setMaxResults(parseInt(e.target.value, 10))}
+                    className="w-full px-2.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-xs text-slate-200 focus:outline-none focus:border-emerald-500 cursor-pointer"
+                  >
+                    <option value={10}>10</option>
+                    <option value={15}>15</option>
+                    <option value={20}>20</option>
+                  </select>
+                </div>
+
+                <div className="md:col-span-2">
+                  <button
+                    type="submit"
+                    disabled={isSearching}
+                    className="w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-2 shadow-lg shadow-emerald-950/50 transition-all cursor-pointer"
+                  >
+                    {isSearching ? (
+                      <>
+                        <RefreshCw className="w-4 h-4 animate-spin" />
+                        <span>Buscando...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Search className="w-4 h-4" />
+                        <span>Buscar</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-800/80 text-xs">
+                <label className="flex items-center gap-2 cursor-pointer text-slate-300 hover:text-white">
+                  <input
+                    type="checkbox"
+                    checked={onlyWithoutOwnSite}
+                    onChange={(e) => setOnlyWithoutOwnSite(e.target.checked)}
+                    className="rounded border-slate-700 bg-slate-950 text-emerald-600 focus:ring-0"
+                  />
+                  <span>
+                    Apenas empresas sem site próprio{' '}
+                    <span className="text-slate-500">(Instagram, Linktree e WhatsApp contam como sem site)</span>
+                  </span>
                 </label>
-                <input
-                  type="text"
-                  value={niche}
-                  onChange={(e) => setNiche(e.target.value)}
-                  placeholder="Ex: Clínica Odontológica, Corretora de Seguros..."
-                  className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-emerald-500"
-                />
-              </div>
-
-              <div className="md:col-span-4">
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Cidade / Região:
-                </label>
-                <input
-                  type="text"
-                  value={city}
-                  onChange={(e) => setCity(e.target.value)}
-                  placeholder="Ex: São Paulo, SP"
-                  className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-emerald-500"
-                />
-              </div>
-
-              <div className="md:col-span-1">
-                <label className="block text-xs font-semibold text-slate-300 mb-1">Qtd:</label>
-                <select
-                  value={maxResults}
-                  onChange={(e) => setMaxResults(parseInt(e.target.value, 10))}
-                  className="w-full px-2.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-xs text-slate-200 focus:outline-none focus:border-emerald-500 cursor-pointer"
-                >
-                  <option value={10}>10</option>
-                  <option value={15}>15</option>
-                  <option value={20}>20</option>
-                </select>
-              </div>
-
-              <div className="md:col-span-2">
-                <button
-                  type="submit"
-                  disabled={isSearching}
-                  className="w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-2 shadow-lg shadow-emerald-950/50 transition-all cursor-pointer"
-                >
-                  {isSearching ? (
-                    <>
-                      <RefreshCw className="w-4 h-4 animate-spin" />
-                      <span>Buscando...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Search className="w-4 h-4" />
-                      <span>Buscar</span>
-                    </>
-                  )}
-                </button>
               </div>
             </form>
 
@@ -632,17 +768,16 @@ export const GoogleMapsProspectingView: React.FC<GoogleMapsProspectingViewProps>
                 <div className="px-4 py-3 border-b border-slate-800 flex items-center justify-between text-xs">
                   <span className="font-bold text-slate-200 flex items-center gap-1.5">
                     <MapPin className="w-3.5 h-3.5 text-emerald-400" />
-                    Mapa Interativo ({geocodedProspects.length} pontos geolocalizados)
+                    Mapa Interativo ({geocodedProspects.length} pontos geolocalizados •{' '}
+                    {mapsBrowserKey ? 'Google Maps' : 'OpenStreetMap Grátis'})
                   </span>
                   <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-800 text-emerald-300 border border-slate-700">
-                    {engineUsed === 'places_api'
-                      ? 'Google Places API (New)'
-                      : 'Google Search (Gemini)'}
+                    {engineUsed ? ENGINE_LABELS[engineUsed] : 'Google Maps'}
                   </span>
                 </div>
 
-                {mapsBrowserKey && geocodedProspects.length > 0 && !mapLoadError ? (
-                  <div ref={mapContainerRef} className="w-full h-72 bg-slate-950" />
+                {geocodedProspects.length > 0 && !mapLoadError ? (
+                  <div ref={mapContainerRef} className="w-full h-72 bg-slate-950 z-0" />
                 ) : (
                   <div className="h-72 bg-slate-950/90 p-5 flex flex-col items-center justify-center text-center space-y-3">
                     <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400">
@@ -652,13 +787,12 @@ export const GoogleMapsProspectingView: React.FC<GoogleMapsProspectingViewProps>
                       <p className="text-xs font-semibold text-slate-200">
                         {mapLoadError
                           ? mapLoadError
-                          : !mapsBrowserKey
-                          ? 'Mapa interativo aguardando VITE_GOOGLE_MAPS_API_KEY'
-                          : 'Resultados obtidos via Busca do Google (sem coordenadas lat/lng)'}
+                          : 'Resultados sem coordenadas lat/lng nesta fonte'}
                       </p>
                       <p className="text-[11px] text-slate-400 leading-relaxed">
-                        Configure <code className="text-emerald-300">VITE_GOOGLE_MAPS_API_KEY</code> e{' '}
-                        <code className="text-emerald-300">GOOGLE_MAPS_API_KEY</code> na Vercel (Maps JavaScript API + Places API New) para visualizar os pinos ao vivo no mapa. Você já pode abrir cada empresa direto no Google Maps abaixo.
+                        Use <strong className="text-emerald-300">Serper Maps</strong> (2.500 buscas grátis sem cartão),{' '}
+                        <strong className="text-emerald-300">OpenStreetMap</strong> (100% grátis) ou{' '}
+                        <strong className="text-emerald-300">Google Places</strong> para visualizar todos os pinos clicáveis diretamente no mapa.
                       </p>
                     </div>
                   </div>
@@ -911,11 +1045,16 @@ export const GoogleMapsProspectingView: React.FC<GoogleMapsProspectingViewProps>
                         </td>
 
                         <td className="py-3 px-3">
-                          <div className="font-bold text-slate-100 flex items-center gap-1.5">
+                          <div className="font-bold text-slate-100 flex flex-wrap items-center gap-1.5">
                             <span>{p.name}</span>
                             {p.importedToCrm && (
                               <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
                                 No CRM
+                              </span>
+                            )}
+                            {p.hasOwnWebsite === false && (
+                              <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                                Sem site próprio
                               </span>
                             )}
                           </div>
