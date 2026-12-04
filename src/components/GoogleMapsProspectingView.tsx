@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   MapPin,
   Search,
@@ -35,37 +35,6 @@ interface SelectableProspect extends MapsProspect {
   selected: boolean;
 }
 
-declare global {
-  interface Window {
-    google?: any;
-    __adleadMapsPromise?: Promise<any>;
-  }
-}
-
-function loadGoogleMapsScript(apiKey: string): Promise<any> {
-  if (typeof window === 'undefined') return Promise.reject(new Error('No window'));
-  if (window.google?.maps) return Promise.resolve(window.google);
-  if (window.__adleadMapsPromise) return window.__adleadMapsPromise;
-
-  window.__adleadMapsPromise = new Promise((resolve, reject) => {
-    const script = document.createElement('script');
-    script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(apiKey)}&v=weekly&language=pt-BR&region=BR`;
-    script.async = true;
-    script.defer = true;
-    script.onload = () => {
-      if (window.google?.maps) resolve(window.google);
-      else reject(new Error('Google Maps JS API não inicializou.'));
-    };
-    script.onerror = () => {
-      window.__adleadMapsPromise = undefined;
-      reject(new Error('Falha ao carregar script do Google Maps JS API.'));
-    };
-    document.head.appendChild(script);
-  });
-
-  return window.__adleadMapsPromise;
-}
-
 function escapeCsvCell(value: string | number | undefined): string {
   const str = value == null ? '' : String(value);
   if (/[",\n\r;]/.test(str)) {
@@ -86,7 +55,7 @@ export const GoogleMapsProspectingView: React.FC<GoogleMapsProspectingViewProps>
   const [maxResults, setMaxResults] = useState(15);
   const [isSearching, setIsSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
-  const [engineUsed, setEngineUsed] = useState<'places_api' | 'google_search_gemini' | null>(null);
+  const [engineUsed, setEngineUsed] = useState<'places_api' | 'google_search_gemini' | 'openstreetmap' | null>(null);
   const [searchSources, setSearchSources] = useState<GroundingSource[]>([]);
 
   // Results & selection
@@ -104,28 +73,17 @@ export const GoogleMapsProspectingView: React.FC<GoogleMapsProspectingViewProps>
   const [cloudWarning, setCloudWarning] = useState<string | null>(null);
   const [isSavingReport, setIsSavingReport] = useState(false);
 
-  // Interactive Google Maps canvas
-  const [mapsBrowserKey, setMapsBrowserKey] = useState('');
-  const [mapLoadError, setMapLoadError] = useState<string | null>(null);
-  const mapContainerRef = useRef<HTMLDivElement | null>(null);
-  const mapInstanceRef = useRef<any>(null);
-  const markersRef = useRef<any[]>([]);
-
   const existingPlaceIds = new Set(
     existingLeads.map((l) => l.googlePlaceId || l.mapsData?.googlePlaceId).filter(Boolean)
   );
   const existingNames = new Set(existingLeads.map((l) => l.company.toLowerCase()));
 
-  // Load saved reports & public Maps JS key on mount
+  // Load existing cloud reports. The map does not require API keys.
   useEffect(() => {
     let mounted = true;
     (async () => {
-      const [key, loaded] = await Promise.all([
-        ApiService.getPublicMapsApiKey(),
-        MapsCloudService.loadReports(),
-      ]);
+      const loaded = await MapsCloudService.loadReports();
       if (!mounted) return;
-      setMapsBrowserKey(key);
       setReports(loaded.reports);
       setCloudConnected(loaded.cloudConnected);
       if (loaded.warning) setCloudWarning(loaded.warning);
@@ -135,84 +93,10 @@ export const GoogleMapsProspectingView: React.FC<GoogleMapsProspectingViewProps>
     };
   }, []);
 
-  // Render interactive Google Map markers when prospects + browser key exist
+  // Coordinates available for the selected OpenStreetMap marker.
   const geocodedProspects = prospects.filter(
     (p) => typeof p.latitude === 'number' && typeof p.longitude === 'number'
   );
-
-  useEffect(() => {
-    if (!mapsBrowserKey || geocodedProspects.length === 0 || !mapContainerRef.current) return;
-    let cancelled = false;
-
-    loadGoogleMapsScript(mapsBrowserKey)
-      .then((google) => {
-        if (cancelled || !mapContainerRef.current) return;
-        setMapLoadError(null);
-
-        const first = geocodedProspects[0];
-        const center = { lat: first.latitude!, lng: first.longitude! };
-
-        if (!mapInstanceRef.current) {
-          mapInstanceRef.current = new google.maps.Map(mapContainerRef.current, {
-            center,
-            zoom: 12,
-            mapTypeControl: false,
-            streetViewControl: false,
-            fullscreenControl: true,
-          });
-        }
-
-        const map = mapInstanceRef.current;
-
-        // Clear old markers
-        for (const m of markersRef.current) {
-          m.setMap(null);
-        }
-        markersRef.current = [];
-
-        const bounds = new google.maps.LatLngBounds();
-
-        for (const p of geocodedProspects) {
-          const pos = { lat: p.latitude!, lng: p.longitude! };
-          bounds.extend(pos);
-          const marker = new google.maps.Marker({
-            position: pos,
-            map,
-            title: p.name,
-          });
-          marker.addListener('click', () => {
-            setActiveProspectId(p.id);
-          });
-          markersRef.current.push(marker);
-        }
-
-        if (geocodedProspects.length > 1) {
-          map.fitBounds(bounds);
-        } else {
-          map.setCenter(center);
-          map.setZoom(14);
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setMapLoadError(err?.message || 'Não foi possível carregar o mapa interativo.');
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [mapsBrowserKey, prospects]);
-
-  // Pan map when user selects a prospect row
-  useEffect(() => {
-    if (!activeProspectId || !mapInstanceRef.current) return;
-    const target = prospects.find((p) => p.id === activeProspectId);
-    if (target && typeof target.latitude === 'number' && typeof target.longitude === 'number') {
-      mapInstanceRef.current.panTo({ lat: target.latitude, lng: target.longitude });
-      mapInstanceRef.current.setZoom(15);
-    }
-  }, [activeProspectId, prospects]);
 
   const handleSearch = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -251,14 +135,14 @@ export const GoogleMapsProspectingView: React.FC<GoogleMapsProspectingViewProps>
       setSearchSources(result.sources || []);
       setActiveProspectId(list[0]?.id || null);
       setNotice(
-        `🎉 ${list.length} empresas encontradas para "${cleanNiche}" em ${cleanCity} (${
-          result.engine === 'places_api'
-            ? 'Google Maps Places API'
+        ` ${list.length} empresas encontradas para "${cleanNiche}" em ${cleanCity} (${
+          result.engine === 'openstreetmap'
+            ? 'OpenStreetMap'
             : 'Google Search via Gemini'
         }).`
       );
     } catch (err: any) {
-      setSearchError(err?.message || 'Erro ao buscar empresas no Google Maps.');
+      setSearchError(err?.message || 'Não foi possível buscar empresas.');
     } finally {
       setIsSearching(false);
     }
@@ -289,9 +173,9 @@ export const GoogleMapsProspectingView: React.FC<GoogleMapsProspectingViewProps>
       const pitches = await ApiService.generatePitches({
         contactName: prospect.name,
         companyName: prospect.name,
-        instagram: prospect.socialHandle || prospect.website || 'Google Maps',
+        instagram: prospect.socialHandle || prospect.website || 'Mapa de empresas',
         niche: prospect.category || niche,
-        adReference: `Empresa localizada no Google Maps em ${prospect.city}${
+        adReference: `Empresa localizada no Mapa de empresas em ${prospect.city}${
           prospect.rating ? ` (avaliação ${prospect.rating} estrelas)` : ''
         }`,
         customGoal: 'Apresentar solução de prospecção e conversão no WhatsApp',
@@ -300,7 +184,7 @@ export const GoogleMapsProspectingView: React.FC<GoogleMapsProspectingViewProps>
 
       const bestText =
         pitches[0]?.text ||
-        `Olá equipe ${prospect.name}! Encontrei vocês pelo Google Maps em ${prospect.city}. Podemos conversar rapidamente sobre como aumentar o retorno dos contatos no WhatsApp?`;
+        `Olá equipe ${prospect.name}! Encontrei vocês pelo Mapa de empresas em ${prospect.city}. Podemos conversar rapidamente sobre como aumentar o retorno dos contatos no WhatsApp?`;
 
       setProspects((prev) =>
         prev.map((p) => (p.id === prospect.id ? { ...p, outreachMessage: bestText } : p))
@@ -333,7 +217,8 @@ export const GoogleMapsProspectingView: React.FC<GoogleMapsProspectingViewProps>
       'Cidade',
       'Avaliação',
       'Avaliações',
-      'Link Google Maps',
+      'Link do mapa',
+      'Fonte',
       'Mensagem Prospecção',
     ];
     const rows = prospects.map((p) =>
@@ -346,8 +231,9 @@ export const GoogleMapsProspectingView: React.FC<GoogleMapsProspectingViewProps>
         p.address,
         p.city,
         p.rating ?? '',
-        p.reviewsCount ?? 0,
+        p.reviewsCount ?? '',
         p.googleMapsUrl,
+        engineUsed === 'openstreetmap' ? '© OpenStreetMap contributors — ODbL https://www.openstreetmap.org/copyright' : engineUsed || '',
         p.outreachMessage || '',
       ]
         .map(escapeCsvCell)
@@ -359,7 +245,7 @@ export const GoogleMapsProspectingView: React.FC<GoogleMapsProspectingViewProps>
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `prospeccao-google-maps-${niche.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.csv`;
+    a.download = `prospeccao-openstreetmap-${niche.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -374,7 +260,7 @@ export const GoogleMapsProspectingView: React.FC<GoogleMapsProspectingViewProps>
         niche,
         city,
         query: `${niche} em ${city}`,
-        engine: engineUsed || 'places_api',
+        engine: engineUsed || 'openstreetmap',
         totalResults: prospects.length,
         prospects: prospects.map(({ selected: _sel, ...rest }) => rest),
       });
@@ -427,7 +313,7 @@ export const GoogleMapsProspectingView: React.FC<GoogleMapsProspectingViewProps>
       address: p.address || '',
       googlePlaceId: p.googlePlaceId,
       notes: [
-        `Prospectado via Google Maps (${p.city}).`,
+        `Prospectado via Mapa de empresas (${p.city}).`,
         p.address ? `Endereço: ${p.address}.` : '',
         p.website ? `Site: ${p.website}.` : '',
         p.rating ? `Avaliação: ${p.rating}⭐ (${p.reviewsCount || 0} avaliações).` : '',
@@ -435,7 +321,7 @@ export const GoogleMapsProspectingView: React.FC<GoogleMapsProspectingViewProps>
       ]
         .filter(Boolean)
         .join(' '),
-      tags: ['Google Maps', p.city, p.category || niche].filter(Boolean),
+      tags: ['Mapa de empresas', p.city, p.category || niche].filter(Boolean),
       mapsData: {
         googlePlaceId: p.googlePlaceId,
         address: p.address,
@@ -467,13 +353,13 @@ export const GoogleMapsProspectingView: React.FC<GoogleMapsProspectingViewProps>
         <div className="space-y-2 max-w-3xl">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
             <MapPin className="w-3.5 h-3.5" />
-            Prospecção Local • Google Maps Platform + Supabase
+            Prospecção Local • OpenStreetMap + Supabase
           </div>
           <h1 className="text-xl md:text-2xl font-extrabold text-white tracking-tight">
-            Busca de Empresas no Google Maps &amp; Relatórios na Nuvem
+            Busca de Empresas no OpenStreetMap
           </h1>
           <p className="text-xs md:text-sm text-slate-300 leading-relaxed">
-            Encontre empresas reais por nicho e cidade, extraia telefone, site, endereço e Instagram, gere abordagens com IA, exporte em CSV e salve relatórios sincronizados no Supabase.
+            Busque empresas por cidade e segmento sem cartão e sem créditos de IA. Telefone, site e Instagram aparecem quando cadastrados no OpenStreetMap. A cobertura pode ser incompleta e os servidores públicos têm limites.
           </p>
         </div>
 
@@ -538,8 +424,8 @@ export const GoogleMapsProspectingView: React.FC<GoogleMapsProspectingViewProps>
               {[
                 { n: 'Clínica Odontológica', c: 'São Paulo, SP' },
                 { n: 'Corretora de Seguros', c: 'Curitiba, PR' },
-                { n: 'Clínica de Estética', c: 'Belo Horizonte, MG' },
-                { n: 'Imobiliária Alto Padrão', c: 'Florianópolis, SC' },
+                { n: 'Salão de Beleza', c: 'Belo Horizonte, MG' },
+                { n: 'Imobiliária', c: 'Florianópolis, SC' },
               ].map((preset) => (
                 <button
                   key={`${preset.n}-${preset.c}`}
@@ -632,37 +518,19 @@ export const GoogleMapsProspectingView: React.FC<GoogleMapsProspectingViewProps>
                 <div className="px-4 py-3 border-b border-slate-800 flex items-center justify-between text-xs">
                   <span className="font-bold text-slate-200 flex items-center gap-1.5">
                     <MapPin className="w-3.5 h-3.5 text-emerald-400" />
-                    Mapa Interativo ({geocodedProspects.length} pontos geolocalizados)
+                    Mapa interativo • empresa selecionada
                   </span>
                   <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-800 text-emerald-300 border border-slate-700">
-                    {engineUsed === 'places_api'
-                      ? 'Google Places API (New)'
-                      : 'Google Search (Gemini)'}
+                    {engineUsed === 'openstreetmap' ? 'OpenStreetMap' : engineUsed === 'places_api' ? 'Google Places API (New)' : 'Google Search (Gemini)'}
                   </span>
                 </div>
 
-                {mapsBrowserKey && geocodedProspects.length > 0 && !mapLoadError ? (
-                  <div ref={mapContainerRef} className="w-full h-72 bg-slate-950" />
-                ) : (
-                  <div className="h-72 bg-slate-950/90 p-5 flex flex-col items-center justify-center text-center space-y-3">
-                    <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400">
-                      <MapPin className="w-6 h-6" />
-                    </div>
-                    <div className="space-y-1 max-w-md">
-                      <p className="text-xs font-semibold text-slate-200">
-                        {mapLoadError
-                          ? mapLoadError
-                          : !mapsBrowserKey
-                          ? 'Mapa interativo aguardando VITE_GOOGLE_MAPS_API_KEY'
-                          : 'Resultados obtidos via Busca do Google (sem coordenadas lat/lng)'}
-                      </p>
-                      <p className="text-[11px] text-slate-400 leading-relaxed">
-                        Configure <code className="text-emerald-300">VITE_GOOGLE_MAPS_API_KEY</code> e{' '}
-                        <code className="text-emerald-300">GOOGLE_MAPS_API_KEY</code> na Vercel (Maps JavaScript API + Places API New) para visualizar os pinos ao vivo no mapa. Você já pode abrir cada empresa direto no Google Maps abaixo.
-                      </p>
-                    </div>
-                  </div>
-                )}
+                {engineUsed === 'openstreetmap' && geocodedProspects.length > 0 ? (() => {
+                  const point = geocodedProspects.find(p => p.id === activeProspectId) || geocodedProspects[0];
+                  const lat = point.latitude!; const lon = point.longitude!;
+                  return <iframe title={`Mapa de ${point.name}`} loading="lazy" className="w-full h-72 border-0" src={`https://www.openstreetmap.org/export/embed.html?bbox=${lon-0.012},${lat-0.009},${lon+0.012},${lat+0.009}&layer=mapnik&marker=${lat},${lon}`} />;
+                })() : <p className="p-6 text-sm text-slate-400">O mapa OpenStreetMap é exibido nas novas buscas. Use o link da empresa para abrir mapas de relatórios anteriores.</p>}
+                <p className="px-4 py-2 text-xs text-slate-400">Selecione uma empresa na lista para centralizar seu pino. <a className="underline" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors · ODbL</a></p>
               </div>
 
               {/* Active Prospect Outreach Card (5 cols) */}
@@ -788,7 +656,7 @@ export const GoogleMapsProspectingView: React.FC<GoogleMapsProspectingViewProps>
                         rel="noreferrer"
                         className="text-emerald-400 hover:underline flex items-center gap-1 font-medium"
                       >
-                        <span>Abrir no Google Maps</span>
+                        <span>Abrir no Mapa de empresas</span>
                         <ExternalLink className="w-3 h-3" />
                       </a>
                     </div>
@@ -1001,7 +869,7 @@ export const GoogleMapsProspectingView: React.FC<GoogleMapsProspectingViewProps>
                               href={p.googleMapsUrl}
                               target="_blank"
                               rel="noreferrer"
-                              title="Abrir no Google Maps"
+                              title="Abrir no Mapa de empresas"
                               className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300"
                             >
                               <ExternalLink className="w-3 h-3" />

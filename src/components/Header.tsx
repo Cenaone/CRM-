@@ -43,7 +43,7 @@ export const Header: React.FC<HeaderProps> = ({
 
   const navItems = [
     { id: 'crm', label: 'Funil CRM', icon: BarChart3 },
-    { id: 'google_maps', label: 'Google Maps', icon: MapPin, badge: 'Maps' },
+    { id: 'google_maps', label: 'Mapa de empresas', icon: MapPin, badge: 'Maps' },
     { id: 'ad_library', label: 'Biblioteca de Anúncios', icon: Search, badge: 'Meta Ads' },
     { id: 'instagram_importer', label: 'Importador Instagram & CSV', icon: Users },
     { id: 'whatsapp_campaigns', label: 'Disparador WhatsApp', icon: Send },
