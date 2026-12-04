@@ -291,6 +291,7 @@ export const WhatsAppCampaignsView: React.FC<WhatsAppCampaignsViewProps> = ({
                     className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-xs text-slate-200 focus:outline-none focus:border-emerald-500 cursor-pointer"
                   >
                     <option value="all">Todas as Origens</option>
+                    <option value="google_maps">Google Maps</option>
                     <option value="ad_library">Biblioteca de Anúncios</option>
                     <option value="instagram_scrape">Seguidores Instagram</option>
                     <option value="csv_import">Planilha CSV</option>

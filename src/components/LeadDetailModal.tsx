@@ -238,6 +238,32 @@ export const LeadDetailModal: React.FC<LeadDetailModalProps> = ({
                 <span>{lead.email}</span>
               </div>
             )}
+
+            {/* Website (Google Maps) */}
+            {(lead.website || lead.mapsData?.website) && (
+              <a
+                href={lead.website || lead.mapsData?.website}
+                target="_blank"
+                rel="noreferrer"
+                className="flex items-center gap-1 text-blue-400 hover:text-blue-300 font-medium transition-colors"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>Site</span>
+              </a>
+            )}
+
+            {/* Google Maps Link */}
+            {lead.mapsData?.googleMapsUrl && (
+              <a
+                href={lead.mapsData.googleMapsUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="flex items-center gap-1 text-emerald-400 hover:text-emerald-300 font-medium transition-colors"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>Google Maps</span>
+              </a>
+            )}
           </div>
 
           <div className="flex items-center gap-3">

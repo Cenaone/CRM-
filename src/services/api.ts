@@ -1,9 +1,16 @@
 import { ensureSupabaseClient } from './supabase';
-import { AdLibraryItem } from '../types';
+import { AdLibraryItem, MapsProspect } from '../types';
 
 export interface GroundingSource {
   title: string;
   url: string;
+}
+
+export interface MapsSearchResult {
+  prospects: MapsProspect[];
+  engine: 'places_api' | 'google_search_gemini';
+  query: string;
+  sources?: GroundingSource[];
 }
 
 export interface AdAnalysisResponse {
@@ -224,5 +231,53 @@ export const ApiService = {
       detectedNiche: payload.detectedNiche,
       sources: payload.sources || [],
     };
+  },
+
+  async searchGoogleMaps(params: {
+    niche: string;
+    city: string;
+    maxResults?: number;
+    enrichSocial?: boolean;
+  }): Promise<MapsSearchResult> {
+    const headers = await getAuthHeaders();
+    const res = await fetch('/api/maps/search', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(params),
+    });
+
+    const payload = await parseApiResponse<{
+      data?: MapsProspect[];
+      engine?: 'places_api' | 'google_search_gemini';
+      query?: string;
+      sources?: GroundingSource[];
+    }>(res, 'Falha ao buscar empresas no Google Maps');
+
+    return {
+      prospects: payload.data || [],
+      engine: payload.engine === 'google_search_gemini' ? 'google_search_gemini' : 'places_api',
+      query: payload.query || `${params.niche} em ${params.city}`,
+      sources: payload.sources || [],
+    };
+  },
+
+  async getPublicMapsApiKey(): Promise<string> {
+    const buildKey =
+      (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_GOOGLE_MAPS_API_KEY) ||
+      '';
+    if (buildKey && !String(buildKey).includes('placeholder')) {
+      return String(buildKey).trim();
+    }
+    try {
+      const res = await fetch('/api/config/public', {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+      });
+      if (!res.ok) return '';
+      const data = await res.json();
+      return typeof data?.googleMapsApiKey === 'string' ? data.googleMapsApiKey.trim() : '';
+    } catch {
+      return '';
+    }
   },
 };

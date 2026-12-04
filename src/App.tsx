@@ -5,6 +5,7 @@ import { UpdatePasswordModal } from './components/auth/UpdatePasswordModal';
 import { Header } from './components/Header';
 import { KanbanBoard } from './components/KanbanBoard';
 import { AdLibraryView } from './components/AdLibraryView';
+import { GoogleMapsProspectingView } from './components/GoogleMapsProspectingView';
 import { InstagramImporterView } from './components/InstagramImporterView';
 import { WhatsAppCampaignsView } from './components/WhatsAppCampaignsView';
 import { AiPitchGeneratorView } from './components/AiPitchGeneratorView';
@@ -13,6 +14,7 @@ import { WhatsAppModal } from './components/WhatsAppModal';
 import { LeadDetailModal } from './components/LeadDetailModal';
 import { NewLeadModal } from './components/NewLeadModal';
 import { StorageService } from './services/storage';
+import { MapsCloudService } from './services/mapsSupabase';
 import {
   Lead,
   AdLibraryItem,
@@ -158,14 +160,14 @@ function ProtectedCRM() {
     showToast(`✓ Anunciante ${ad.brandName} importado com inteligência de anúncio!`);
   };
 
-  // Bulk import from Instagram Scraper or CSV
+  // Bulk import from Instagram Scraper, Google Maps, or CSV
   const handleBulkImportLeads = (newLeadsList: Partial<Lead>[]) => {
     const formatted: Lead[] = newLeadsList.map((item, idx) => ({
       id: `lead-bulk-${Date.now()}-${idx}`,
       name: item.name || 'Lead Importado',
       company: item.company || item.name || 'Empresa',
       instagram: item.instagram || '',
-      phone: item.phone || '+55 11 99999-0000',
+      phone: item.phone || '',
       email: item.email || '',
       niche: item.niche || 'Geral',
       stage: item.stage || 'new',
@@ -173,13 +175,18 @@ function ProtectedCRM() {
       leadScore: item.leadScore || 80,
       estimatedValue: item.estimatedValue || 3500,
       createdAt: new Date().toISOString(),
-      notes: item.notes || 'Importação de seguidores.',
+      notes: item.notes || 'Importação de leads.',
       tags: item.tags || ['Instagram'],
+      website: item.website,
+      address: item.address,
+      googlePlaceId: item.googlePlaceId,
+      mapsData: item.mapsData,
       instagramData: item.instagramData,
       messagesHistory: [],
     }));
 
     handleUpdateLeads([...formatted, ...leads]);
+    void MapsCloudService.syncImportedLeadsToSupabase(formatted);
     showToast(`✓ ${formatted.length} novos contatos importados para o funil!`);
   };
 
@@ -224,6 +231,13 @@ function ProtectedCRM() {
             }}
             onUpdateLeadStage={handleUpdateLeadStage}
             onOpenNewLeadModal={() => setIsNewLeadModalOpen(true)}
+          />
+        )}
+
+        {currentTab === 'google_maps' && (
+          <GoogleMapsProspectingView
+            onImportLeads={handleBulkImportLeads}
+            existingLeads={leads}
           />
         )}
 

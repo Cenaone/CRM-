@@ -1,6 +1,52 @@
 export type LeadStage = 'new' | 'qualified' | 'contacted' | 'negotiation' | 'won' | 'lost';
 
-export type LeadSource = 'ad_library' | 'instagram_scrape' | 'csv_import' | 'manual';
+export type LeadSource = 'ad_library' | 'instagram_scrape' | 'csv_import' | 'manual' | 'google_maps';
+
+export interface MapsData {
+  googlePlaceId?: string;
+  address?: string;
+  city?: string;
+  website?: string;
+  googleMapsUrl?: string;
+  rating?: number;
+  reviewsCount?: number;
+  category?: string;
+  latitude?: number;
+  longitude?: number;
+}
+
+export interface MapsProspect {
+  id: string;
+  googlePlaceId?: string;
+  name: string;
+  category: string;
+  phone: string;
+  website: string;
+  socialHandle: string;
+  socialUrl?: string;
+  address: string;
+  city: string;
+  rating?: number;
+  reviewsCount?: number;
+  googleMapsUrl: string;
+  latitude?: number;
+  longitude?: number;
+  coordsExpiresAt?: string;
+  outreachMessage?: string;
+  importedToCrm?: boolean;
+}
+
+export interface MapsProspectReport {
+  id: string;
+  title: string;
+  niche: string;
+  city: string;
+  query: string;
+  engine: 'places_api' | 'google_search_gemini';
+  totalResults: number;
+  createdAt: string;
+  prospects: MapsProspect[];
+}
 
 export interface AdData {
   url?: string;
@@ -52,6 +98,10 @@ export interface Lead {
   lastContactAt?: string;
   notes: string;
   tags: string[];
+  website?: string;
+  address?: string;
+  googlePlaceId?: string;
+  mapsData?: MapsData;
   adData?: AdData;
   instagramData?: InstagramData;
   messagesHistory: MessageLog[];

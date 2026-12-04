@@ -10,6 +10,7 @@ import {
   PieChart,
   Megaphone,
   LogOut,
+  MapPin,
   User as UserIcon,
 } from 'lucide-react';
 import { WhatsAppConnection, Lead } from '../types';
@@ -42,6 +43,7 @@ export const Header: React.FC<HeaderProps> = ({
 
   const navItems = [
     { id: 'crm', label: 'Funil CRM', icon: BarChart3 },
+    { id: 'google_maps', label: 'Google Maps', icon: MapPin, badge: 'Maps' },
     { id: 'ad_library', label: 'Biblioteca de Anúncios', icon: Search, badge: 'Meta Ads' },
     { id: 'instagram_importer', label: 'Importador Instagram & CSV', icon: Users },
     { id: 'whatsapp_campaigns', label: 'Disparador WhatsApp', icon: Send },
@@ -184,6 +186,8 @@ export const Header: React.FC<HeaderProps> = ({
                     className={`px-1.5 py-0.2 rounded text-[9px] font-bold uppercase tracking-wider ${
                       item.badge === 'Meta Ads'
                         ? 'bg-blue-500/20 text-blue-300'
+                        : item.badge === 'Maps'
+                        ? 'bg-emerald-500/20 text-emerald-300'
                         : 'bg-purple-500/20 text-purple-300'
                     }`}
                   >

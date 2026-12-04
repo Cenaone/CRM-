@@ -3,7 +3,7 @@ import dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
-import { getSupabaseConfig, mountApiRoutes } from './api/_app.js';
+import { getPublicGoogleMapsApiKey, getSupabaseConfig, mountApiRoutes } from './api/_app.js';
 
 dotenv.config();
 
@@ -14,15 +14,16 @@ const app = express();
 const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
 const isProd = process.env.NODE_ENV === 'production';
 
-// Mount shared API routes (health, auth check, Google Gemini + Search endpoints)
+// Mount shared API routes (health, auth check, Google Gemini + Search + Maps endpoints)
 mountApiRoutes(app, { includePublicConfig: false });
 
-// Public client configuration (exposes ONLY browser-safe Supabase URL & anon/publishable key)
+// Public client configuration (exposes ONLY browser-safe Supabase URL/anon key & public Maps JS key)
 app.get('/api/config/public', (_req, res) => {
   const { rawSupabaseUrl, rawSupabaseAnonKey, isRealSupabaseConfigured } = getSupabaseConfig();
   res.json({
     supabaseUrl: isRealSupabaseConfigured ? rawSupabaseUrl : '',
     supabaseAnonKey: isRealSupabaseConfigured ? rawSupabaseAnonKey : '',
+    googleMapsApiKey: getPublicGoogleMapsApiKey(),
     configured: isRealSupabaseConfigured,
   });
 });

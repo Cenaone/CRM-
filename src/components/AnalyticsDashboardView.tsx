@@ -48,7 +48,8 @@ export const AnalyticsDashboardView: React.FC<AnalyticsDashboardViewProps> = ({
   // Breakdown by source
   const adLibraryLeads = leads.filter((l) => l.source === 'ad_library').length;
   const instagramLeads = leads.filter((l) => l.source === 'instagram_scrape').length;
-  const csvLeads = leads.filter((l) => l.source === 'csv_import').length;
+  const googleMapsLeads = leads.filter((l) => l.source === 'google_maps').length;
+  const csvLeads = leads.filter((l) => l.source === 'csv_import' || l.source === 'manual').length;
 
   return (
     <div className="space-y-8">
@@ -185,6 +186,19 @@ export const AnalyticsDashboardView: React.FC<AnalyticsDashboardViewProps> = ({
                 </div>
               </div>
               <span className="font-bold text-slate-100 font-mono">{instagramLeads} leads</span>
+            </div>
+
+            <div className="p-3.5 bg-slate-950 rounded-xl border border-slate-800 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-7 h-7 rounded-lg bg-teal-500/10 text-teal-400 flex items-center justify-center">
+                  <TrendingUp className="w-3.5 h-3.5" />
+                </div>
+                <div>
+                  <div className="font-semibold text-slate-200">Google Maps</div>
+                  <div className="text-[10px] text-slate-400">Empresas prospectadas por nicho e cidade</div>
+                </div>
+              </div>
+              <span className="font-bold text-slate-100 font-mono">{googleMapsLeads} leads</span>
             </div>
 
             <div className="p-3.5 bg-slate-950 rounded-xl border border-slate-800 flex items-center justify-between">

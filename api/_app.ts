@@ -1,5 +1,7 @@
 import express, { Express, Request, Response, NextFunction } from 'express';
 import cookieParser from 'cookie-parser';
+import dns from 'node:dns/promises';
+import net from 'node:net';
 import { GoogleGenAI } from '@google/genai';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 
@@ -24,6 +26,145 @@ export function getGoogleApiKey(): string {
     return '';
   }
   return key;
+}
+
+export function getGoogleMapsApiKey(): string {
+  const key = cleanEnv(process.env.GOOGLE_MAPS_API_KEY || process.env.VITE_GOOGLE_MAPS_API_KEY);
+  if (!key || key.includes('your_google_maps') || key.includes('placeholder')) {
+    return '';
+  }
+  return key;
+}
+
+// Browser-safe Maps JS API key (only reads VITE_GOOGLE_MAPS_API_KEY, never server-only secrets)
+export function getPublicGoogleMapsApiKey(): string {
+  const key = cleanEnv(process.env.VITE_GOOGLE_MAPS_API_KEY);
+  if (!key || key.includes('your_google_maps') || key.includes('placeholder')) {
+    return '';
+  }
+  return key;
+}
+
+export function isPrivateOrReservedIp(ip: string): boolean {
+  const normalized = ip.replace(/^::ffff:/i, '');
+  const version = net.isIP(normalized);
+  if (version === 4) {
+    const parts = normalized.split('.').map(Number);
+    if (parts.length !== 4 || parts.some((n) => Number.isNaN(n))) return true;
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a >= 224) return true;
+    return false;
+  }
+  if (version === 6) {
+    const lower = normalized.toLowerCase();
+    if (
+      lower === '::1' ||
+      lower === '::' ||
+      lower.startsWith('fc') ||
+      lower.startsWith('fd') ||
+      lower.startsWith('fe8') ||
+      lower.startsWith('fe9') ||
+      lower.startsWith('fea') ||
+      lower.startsWith('feb')
+    ) {
+      return true;
+    }
+    return false;
+  }
+  return true;
+}
+
+export async function isSafePublicUrl(rawUrl: string): Promise<URL | null> {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      !host ||
+      host === 'localhost' ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal')
+    ) {
+      return null;
+    }
+    if (net.isIP(host)) {
+      return isPrivateOrReservedIp(host) ? null : parsed;
+    }
+    const resolved = await dns.lookup(host, { all: true });
+    if (!resolved.length) return null;
+    for (const entry of resolved) {
+      if (isPrivateOrReservedIp(entry.address)) return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+const IGNORED_IG_SEGMENTS = new Set([
+  'p',
+  'reel',
+  'reels',
+  'explore',
+  'accounts',
+  'stories',
+  'tv',
+  'share',
+  'sharer',
+  'about',
+  'legal',
+  'developer',
+  'directory',
+]);
+
+async function detectSocialFromWebsite(
+  websiteUrl?: string
+): Promise<{ socialHandle: string; socialUrl: string }> {
+  if (!websiteUrl) return { socialHandle: '', socialUrl: '' };
+  const safeUrl = await isSafePublicUrl(websiteUrl);
+  if (!safeUrl) return { socialHandle: '', socialUrl: '' };
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2500);
+
+  try {
+    const res = await fetch(safeUrl.toString(), {
+      method: 'GET',
+      redirect: 'manual',
+      signal: controller.signal,
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (compatible; AdLeadCRM/1.0)',
+        Accept: 'text/html',
+      },
+    });
+    if (!res.ok) return { socialHandle: '', socialUrl: '' };
+    const ct = res.headers.get('content-type') || '';
+    if (!ct.includes('text/html')) return { socialHandle: '', socialUrl: '' };
+
+    const html = (await res.text()).slice(0, 150000);
+    const igRegex =
+      /https?:\/\/(?:www\.)?instagram\.com\/([a-zA-Z0-9._]{2,30})(?:[/?#"'\s<]|$)/gi;
+    let match: RegExpExecArray | null;
+    while ((match = igRegex.exec(html)) !== null) {
+      const candidate = match[1].replace(/\/$/, '').trim();
+      if (candidate && !IGNORED_IG_SEGMENTS.has(candidate.toLowerCase())) {
+        return {
+          socialHandle: `@${candidate}`,
+          socialUrl: `https://www.instagram.com/${candidate}/`,
+        };
+      }
+    }
+    return { socialHandle: '', socialUrl: '' };
+  } catch {
+    return { socialHandle: '', socialUrl: '' };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export function getSupabaseConfig() {
@@ -342,23 +483,28 @@ export function mountApiRoutes(
   app.get('/api/health', (_req, res) => {
     const { isRealSupabaseConfigured } = getSupabaseConfig();
     const googleConfigured = Boolean(getGoogleApiKey());
+    const mapsConfigured = Boolean(getGoogleMapsApiKey());
+    const mapsBrowserConfigured = Boolean(getPublicGoogleMapsApiKey());
     res.json({
       status: 'ok',
       supabaseConfigured: isRealSupabaseConfigured,
       geminiConfigured: googleConfigured,
       googleTokenConfigured: googleConfigured,
+      googleMapsConfigured: mapsConfigured,
+      googleMapsBrowserConfigured: mapsBrowserConfigured,
       geminiModel: getCandidateModels()[0],
       timestamp: new Date().toISOString(),
     });
   });
 
   if (includePublicConfig) {
-    // Public client configuration (exposes ONLY browser-safe Supabase URL & anon/publishable key)
+    // Public client configuration (exposes ONLY browser-safe Supabase URL/anon key & VITE Maps JS key)
     app.get('/api/config/public', (_req, res) => {
       const { rawSupabaseUrl, rawSupabaseAnonKey, isRealSupabaseConfigured } = getSupabaseConfig();
       res.json({
         supabaseUrl: isRealSupabaseConfigured ? rawSupabaseUrl : '',
         supabaseAnonKey: isRealSupabaseConfigured ? rawSupabaseAnonKey : '',
+        googleMapsApiKey: getPublicGoogleMapsApiKey(),
         configured: isRealSupabaseConfigured,
       });
     });
@@ -837,6 +983,221 @@ Responda ESTRITAMENTE em formato JSON válido (sem texto extra fora do JSON):
       const apiErr = err instanceof GoogleApiError ? err : classifyGoogleError(err);
       return res.status(apiErr.status).json({ error: apiErr.message });
     }
+  });
+
+  // Endpoint: Google Maps Business Prospecting (Places API New + automatic Google Gemini Search fallback)
+  app.post('/api/maps/search', requireAuth, async (req, res) => {
+    const { niche, city, maxResults = 15, enrichSocial = true } = req.body || {};
+    const cleanNiche = typeof niche === 'string' ? niche.trim() : '';
+    const cleanCity = typeof city === 'string' ? city.trim() : '';
+    const targetCount = Math.min(20, Math.max(5, parseInt(String(maxResults), 10) || 15));
+
+    if (!cleanNiche || !cleanCity) {
+      return res.status(400).json({
+        error: 'Informe o nicho/segmento e a cidade para pesquisar empresas no Google Maps.',
+      });
+    }
+
+    const textQuery = `${cleanNiche} em ${cleanCity}`;
+    const mapsKey = getGoogleMapsApiKey();
+    const expiresAt = new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString();
+
+    // 1. Primary engine: Official Google Maps Platform — Places API (New)
+    if (mapsKey) {
+      try {
+        const fieldMask = [
+          'places.id',
+          'places.displayName',
+          'places.formattedAddress',
+          'places.nationalPhoneNumber',
+          'places.internationalPhoneNumber',
+          'places.websiteUri',
+          'places.rating',
+          'places.userRatingCount',
+          'places.primaryTypeDisplayName',
+          'places.googleMapsUri',
+          'places.location',
+          'places.businessStatus',
+        ].join(',');
+
+        const placesRes = await withTimeout(
+          fetch('https://places.googleapis.com/v1/places:searchText', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Goog-Api-Key': mapsKey,
+              'X-Goog-FieldMask': fieldMask,
+            },
+            body: JSON.stringify({
+              textQuery,
+              languageCode: 'pt-BR',
+              regionCode: 'BR',
+              pageSize: targetCount,
+            }),
+          }),
+          20000
+        );
+
+        const placesPayload: any = await placesRes.json().catch(() => ({}));
+
+        if (!placesRes.ok) {
+          const errMsg =
+            placesPayload?.error?.message ||
+            `Google Places API retornou HTTP ${placesRes.status}.`;
+          return res.status(placesRes.status === 403 || placesRes.status === 401 ? 401 : 502).json({
+            error: `Erro na Google Places API (New): ${errMsg} Verifique se a Places API (New) está habilitada no Google Cloud Console para GOOGLE_MAPS_API_KEY.`,
+          });
+        }
+
+        const rawPlaces: any[] = Array.isArray(placesPayload?.places) ? placesPayload.places : [];
+        if (rawPlaces.length === 0) {
+          return res.status(404).json({
+            error: `Nenhuma empresa encontrada no Google Maps para "${textQuery}". Tente ampliar o termo ou a região.`,
+          });
+        }
+
+        // Safely detect Instagram handles from up to 10 websites concurrently (SSRF-protected)
+        const socialResults = await Promise.all(
+          rawPlaces.map((p, idx) =>
+            enrichSocial && idx < 10 && p?.websiteUri
+              ? detectSocialFromWebsite(String(p.websiteUri))
+              : Promise.resolve({ socialHandle: '', socialUrl: '' })
+          )
+        );
+
+        const prospects = rawPlaces.map((p, idx) => {
+          const name = String(p?.displayName?.text || 'Empresa').trim();
+          const phone = String(p?.internationalPhoneNumber || p?.nationalPhoneNumber || '').trim();
+          const website = String(p?.websiteUri || '').trim();
+          const address = String(p?.formattedAddress || '').trim();
+          const googleMapsUrl =
+            String(p?.googleMapsUri || '').trim() ||
+            `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${name} ${cleanCity}`)}`;
+          const social = socialResults[idx] || { socialHandle: '', socialUrl: '' };
+
+          return {
+            id: `place-${p?.id || `${Date.now()}-${idx}`}`,
+            googlePlaceId: typeof p?.id === 'string' ? p.id : undefined,
+            name,
+            category: String(p?.primaryTypeDisplayName?.text || cleanNiche).trim(),
+            phone,
+            website,
+            socialHandle: social.socialHandle,
+            socialUrl: social.socialUrl,
+            address,
+            city: cleanCity,
+            rating: typeof p?.rating === 'number' ? p.rating : undefined,
+            reviewsCount: typeof p?.userRatingCount === 'number' ? p.userRatingCount : 0,
+            googleMapsUrl,
+            latitude: typeof p?.location?.latitude === 'number' ? p.location.latitude : undefined,
+            longitude: typeof p?.location?.longitude === 'number' ? p.location.longitude : undefined,
+            coordsExpiresAt: expiresAt,
+            importedToCrm: false,
+          };
+        });
+
+        return res.json({
+          success: true,
+          engine: 'places_api',
+          query: textQuery,
+          data: prospects,
+        });
+      } catch (err: any) {
+        return res.status(502).json({
+          error: `Falha ao consultar Google Places API (New): ${String(err?.message || err).slice(0, 200)}`,
+        });
+      }
+    }
+
+    // 2. Fallback engine: Google Gemini + Google Search Grounding (when only GEMINI_API_KEY / GOOGLE_API_KEY is configured)
+    if (getGoogleApiKey()) {
+      try {
+        const prompt = `Você é um pesquisador comercial B2B especialista em localizar empresas reais listadas no Google Maps e na web brasileira.
+Use a Busca do Google para encontrar até ${targetCount} empresas, clínicas, escritórios ou estabelecimentos REAIS correspondentes à busca: "${textQuery}".
+
+REGRAS OBRIGATÓRIAS:
+1. Retorne APENAS empresas REAIS encontradas na Busca do Google em ${cleanCity}.
+2. NUNCA invente telefones, endereços, sites ou perfis do Instagram fictícios! Se um campo não aparecer publicamente na busca, retorne "" (string vazia).
+3. Se encontrar o @ oficial do Instagram da empresa, preencha "socialHandle" com "@handle".
+4. Para "googleMapsUrl", gere o link de busca oficial do Google Maps para o nome real + cidade.
+
+Responda ESTRITAMENTE em formato JSON válido:
+{
+  "places": [
+    {
+      "name": "Nome real do estabelecimento",
+      "category": "${cleanNiche}",
+      "phone": "+55 ... (somente se encontrado publicamente, senão vazio)",
+      "website": "https://... (somente se encontrado publicamente, senão vazio)",
+      "socialHandle": "@instagram_real (somente se encontrado publicamente, senão vazio)",
+      "address": "Endereço real encontrado ou cidade",
+      "rating": null,
+      "reviewsCount": 0
+    }
+  ]
+}`;
+
+        const { text, sources, modelUsed } = await generateWithGoogleAI({
+          prompt,
+          useGoogleSearch: true,
+          timeoutMs: 45000,
+        });
+
+        const parsed = extractJsonFromText(text);
+        const rawPlaces = Array.isArray(parsed) ? parsed : parsed?.places;
+        if (!Array.isArray(rawPlaces) || rawPlaces.length === 0) {
+          return res.status(404).json({
+            error: `Nenhuma empresa pública encontrada na Busca do Google para "${textQuery}".`,
+          });
+        }
+
+        const prospects = rawPlaces.map((p: any, idx: number) => {
+          const name = String(p?.name || 'Empresa').trim();
+          const rawHandle = String(p?.socialHandle || '').trim();
+          const socialHandle = rawHandle
+            ? rawHandle.startsWith('@')
+              ? rawHandle
+              : `@${rawHandle}`
+            : '';
+
+          return {
+            id: `gsearch-${Date.now()}-${idx}`,
+            name,
+            category: String(p?.category || cleanNiche).trim(),
+            phone: typeof p?.phone === 'string' ? p.phone.trim() : '',
+            website: typeof p?.website === 'string' ? p.website.trim() : '',
+            socialHandle,
+            socialUrl: socialHandle
+              ? `https://www.instagram.com/${socialHandle.replace(/^@/, '')}/`
+              : '',
+            address: String(p?.address || cleanCity).trim(),
+            city: cleanCity,
+            rating: typeof p?.rating === 'number' && p.rating > 0 ? p.rating : undefined,
+            reviewsCount: typeof p?.reviewsCount === 'number' ? p.reviewsCount : 0,
+            googleMapsUrl: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${name} ${cleanCity}`)}`,
+            coordsExpiresAt: expiresAt,
+            importedToCrm: false,
+          };
+        });
+
+        return res.json({
+          success: true,
+          engine: 'google_search_gemini',
+          modelUsed,
+          query: textQuery,
+          sources,
+          data: prospects,
+        });
+      } catch (err: any) {
+        const apiErr = err instanceof GoogleApiError ? err : classifyGoogleError(err);
+        return res.status(apiErr.status).json({ error: apiErr.message });
+      }
+    }
+
+    return res.status(503).json({
+      error:
+        'Configure GOOGLE_MAPS_API_KEY (Places API New) ou GEMINI_API_KEY nas variáveis de ambiente da Vercel para realizar buscas de empresas.',
+    });
   });
 }
 

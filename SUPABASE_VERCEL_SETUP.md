@@ -41,6 +41,8 @@ Este documento descreve a arquitetura de autenticação, migrações de banco de
 | `SUPABASE_SERVICE_ROLE_KEY` | **Privado (Servidor apenas)** | *Opcional*: apenas para rotas administrativas | Vercel (Server Env Vars) & `.env` |
 | `GEMINI_API_KEY` (ou `GOOGLE_API_KEY`) | **Privado (Servidor apenas)** | Token da API do Google Gemini (usado nas consultas com Google Search Grounding) | Vercel (Server Env Vars) & `.env` |
 | `GEMINI_MODEL` | **Privado (Opcional)** | Modelo Gemini padrão (`gemini-3.8-flash`) | Vercel (Server Env Vars) & `.env` |
+| `VITE_GOOGLE_MAPS_API_KEY` | **Público (Browser — restringir por domínio)** | Chave da **Maps JavaScript API** para o mapa interativo | Vercel (Prod, Preview, Dev) & `.env` |
+| `GOOGLE_MAPS_API_KEY` | **Privado (Servidor apenas)** | Chave da **Places API (New)** para busca de empresas no Google Maps | Vercel (Server Env Vars) & `.env` |
 | `APP_URL` | **Público/Privado** | URL canônica da aplicação (`https://seu-crm.vercel.app`) | Vercel (Prod, Preview, Dev) & `.env` |
 
 > **Atenção**: Nunca commite valores reais de chaves no Git. O arquivo `.gitignore` já bloqueia `.env*` (exceto `.env.example`).
@@ -51,8 +53,9 @@ Este documento descreve a arquitetura de autenticação, migrações de banco de
 
 ### No Painel do Supabase:
 1. Acesse o [Dashboard do Supabase](https://app.supabase.com) e crie ou selecione seu projeto.
-2. Acesse **SQL Editor** e execute o script localizado em:
-   `supabase/migrations/20261028_init_crm_auth_rls.sql`
+2. Acesse **SQL Editor** e execute os scripts de migração na ordem:
+   - `supabase/migrations/20261028_init_crm_auth_rls.sql`
+   - `supabase/migrations/20261204_google_maps_prospecting_rls.sql`
 3. Acesse **Authentication > URL Configuration**:
    - **Site URL**: Defina como a URL do seu app (ex: `https://seu-crm.vercel.app` ou `http://localhost:3000`).
    - **Redirect URLs**: Adicione `https://seu-crm.vercel.app/**` e `http://localhost:3000/**`.
@@ -64,10 +67,10 @@ Este documento descreve a arquitetura de autenticação, migrações de banco de
 ### No Painel da Vercel:
 1. Conecte o repositório GitHub ao projeto na Vercel (as rotas `/api/*` são publicadas automaticamente via `api/index.ts` e `vercel.json`).
 2. Em **Project Settings > Environment Variables**:
-   - Adicione `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `GEMINI_API_KEY` (ou `GOOGLE_API_KEY`) e `APP_URL`.
+   - Adicione `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `GEMINI_API_KEY` (ou `GOOGLE_API_KEY`), `VITE_GOOGLE_MAPS_API_KEY`, `GOOGLE_MAPS_API_KEY` e `APP_URL`.
    - Configure os valores para os ambientes **Production**, **Preview** e **Development**.
 3. Realize um novo deploy (Redeploy) após salvar as variáveis.
-4. Valide acessando `https://seu-app.vercel.app/api/health` — ambos `supabaseConfigured` e `googleTokenConfigured` devem retornar `true`.
+4. Valide acessando `https://seu-app.vercel.app/api/health` — confirme `supabaseConfigured`, `googleTokenConfigured` e `googleMapsConfigured` como `true`.
 
 ---
 

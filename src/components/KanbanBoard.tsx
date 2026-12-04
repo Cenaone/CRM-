@@ -13,6 +13,7 @@ import {
   Megaphone,
   UserCheck,
   CheckCircle,
+  MapPin,
 } from 'lucide-react';
 import { Lead, LeadStage, LeadSource } from '../types';
 import {
@@ -96,6 +97,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
               className="bg-transparent text-slate-300 text-xs focus:outline-none cursor-pointer"
             >
               <option value="all" className="bg-slate-900">Origem: Todas</option>
+              <option value="google_maps" className="bg-slate-900">Google Maps</option>
               <option value="ad_library" className="bg-slate-900">Meta Ad Library</option>
               <option value="instagram_scrape" className="bg-slate-900">Seguidores Instagram</option>
               <option value="csv_import" className="bg-slate-900">Planilha CSV</option>
@@ -242,6 +244,13 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
                             </span>
                           )}
 
+                          {lead.source === 'google_maps' && (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/20">
+                              <MapPin className="w-2.5 h-2.5" />
+                              Google Maps
+                            </span>
+                          )}
+
                           <span className="px-1.5 py-0.5 rounded text-[10px] bg-slate-800/80 text-slate-400 border border-slate-700/60 truncate max-w-[120px]">
                             {lead.niche || lead.nicho}
                           </span>
@@ -347,7 +356,15 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
                       <td className="py-3 px-4">
                         <div className="text-slate-200">{lead.niche || lead.nicho}</div>
                         <div className="text-[10px] text-slate-400">
-                          {lead.source === 'ad_library' ? 'Meta Ad Library' : 'Instagram'}
+                          {lead.source === 'ad_library'
+                            ? 'Meta Ad Library'
+                            : lead.source === 'google_maps'
+                            ? 'Google Maps'
+                            : lead.source === 'csv_import'
+                            ? 'Planilha CSV'
+                            : lead.source === 'manual'
+                            ? 'Manual'
+                            : 'Instagram'}
                         </div>
                       </td>
                       <td className="py-3 px-4">

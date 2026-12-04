@@ -4,7 +4,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
 import app from '../api/index.js';
-import { getGoogleApiKey, extractJsonFromText } from '../api/_app.js';
+import {
+  getGoogleApiKey,
+  getGoogleMapsApiKey,
+  extractJsonFromText,
+  isPrivateOrReservedIp,
+  isSafePublicUrl,
+} from '../api/_app.js';
 
 async function withServer(fn: (baseUrl: string) => Promise<void>) {
   const server = http.createServer(app);
@@ -65,11 +71,15 @@ describe('4. Vercel API & Google Token Integration Tests', () => {
     });
   });
 
-  it('should serve /api/health and /api/config/public without leaking secrets', async () => {
+  it('should serve /api/health and /api/config/public without leaking private server secrets', async () => {
     const prevGoogle = process.env.GOOGLE_API_KEY;
+    const prevMaps = process.env.GOOGLE_MAPS_API_KEY;
     process.env.GOOGLE_API_KEY = 'AIzaSySecretTestKeyForCheck';
+    process.env.GOOGLE_MAPS_API_KEY = 'AIzaSyPrivateServerMapsKey999';
 
     try {
+      assert.strictEqual(getGoogleMapsApiKey(), 'AIzaSyPrivateServerMapsKey999');
+
       await withServer(async (baseUrl) => {
         const healthRes = await fetch(`${baseUrl}/api/health`);
         assert.strictEqual(healthRes.status, 200);
@@ -77,26 +87,32 @@ describe('4. Vercel API & Google Token Integration Tests', () => {
         assert.strictEqual(healthJson.status, 'ok');
         assert.strictEqual(healthJson.geminiConfigured, true);
         assert.strictEqual(healthJson.googleTokenConfigured, true);
+        assert.strictEqual(healthJson.googleMapsConfigured, true);
         assert.strictEqual(JSON.stringify(healthJson).includes('AIzaSySecretTestKeyForCheck'), false);
+        assert.strictEqual(JSON.stringify(healthJson).includes('AIzaSyPrivateServerMapsKey999'), false);
 
         const configRes = await fetch(`${baseUrl}/api/config/public`);
         assert.strictEqual(configRes.status, 200);
         const configText = await configRes.text();
         assert.strictEqual(configText.includes('AIzaSySecretTestKeyForCheck'), false);
+        assert.strictEqual(configText.includes('AIzaSyPrivateServerMapsKey999'), false);
       });
     } finally {
       if (prevGoogle === undefined) delete process.env.GOOGLE_API_KEY;
       else process.env.GOOGLE_API_KEY = prevGoogle;
+      if (prevMaps === undefined) delete process.env.GOOGLE_MAPS_API_KEY;
+      else process.env.GOOGLE_MAPS_API_KEY = prevMaps;
     }
   });
 
-  it('should require authentication on all Google AI query endpoints', async () => {
+  it('should require authentication on all Google AI and Google Maps query endpoints', async () => {
     const endpoints = [
       '/api/extract-instagram-followers',
       '/api/search-instagram-profile',
       '/api/analyze-ad',
       '/api/search-ads',
       '/api/generate-whatsapp-pitch',
+      '/api/maps/search',
     ];
 
     await withServer(async (baseUrl) => {
@@ -104,7 +120,7 @@ describe('4. Vercel API & Google Token Integration Tests', () => {
         const res = await fetch(`${baseUrl}${ep}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ query: 'teste', handle: 'teste' }),
+          body: JSON.stringify({ query: 'teste', handle: 'teste', niche: 'odonto', city: 'SP' }),
         });
         assert.ok(
           res.status === 401 || res.status === 503,
@@ -114,5 +130,31 @@ describe('4. Vercel API & Google Token Integration Tests', () => {
         assert.ok(typeof body.error === 'string' && body.error.length > 0);
       }
     });
+  });
+
+  it('should block private/loopback/metadata IPs and non-http schemes in SSRF URL guard', async () => {
+    assert.strictEqual(isPrivateOrReservedIp('127.0.0.1'), true);
+    assert.strictEqual(isPrivateOrReservedIp('10.0.0.1'), true);
+    assert.strictEqual(isPrivateOrReservedIp('169.254.169.254'), true);
+    assert.strictEqual(isPrivateOrReservedIp('192.168.1.10'), true);
+    assert.strictEqual(isPrivateOrReservedIp('::1'), true);
+    assert.strictEqual(isPrivateOrReservedIp('8.8.8.8'), false);
+
+    assert.strictEqual(await isSafePublicUrl('http://localhost:3000'), null);
+    assert.strictEqual(await isSafePublicUrl('http://169.254.169.254/latest/meta-data/'), null);
+    assert.strictEqual(await isSafePublicUrl('file:///etc/passwd'), null);
+  });
+
+  it('should enforce RLS and 30-day coordinate expiry in Google Maps SQL migration', () => {
+    const sqlPath = path.resolve(
+      process.cwd(),
+      'supabase/migrations/20261204_google_maps_prospecting_rls.sql'
+    );
+    assert.ok(fs.existsSync(sqlPath), 'Google Maps SQL migration must exist');
+    const sql = fs.readFileSync(sqlPath, 'utf8');
+    assert.ok(/ALTER\s+TABLE\s+public\.maps_prospect_reports\s+ENABLE\s+ROW\s+LEVEL\s+SECURITY/i.test(sql));
+    assert.ok(/ALTER\s+TABLE\s+public\.maps_prospects\s+ENABLE\s+ROW\s+LEVEL\s+SECURITY/i.test(sql));
+    assert.ok(sql.includes('auth.uid() = user_id'));
+    assert.ok(sql.includes("INTERVAL '30 days'"));
   });
 });
