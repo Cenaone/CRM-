@@ -253,11 +253,11 @@ export const ApiService = {
       engine?: MapsSearchEngine;
       query?: string;
       sources?: GroundingSource[];
-    }>(res, 'Falha ao buscar empresas no Google Maps');
+    }>(res, 'Falha ao buscar empresas no mapa');
 
     const engine: MapsSearchEngine =
       payload.engine === 'serper' ||
-      payload.engine === 'osm' ||
+      payload.engine === 'openstreetmap' ||
       payload.engine === 'google_search_gemini'
         ? payload.engine
         : 'places_api';

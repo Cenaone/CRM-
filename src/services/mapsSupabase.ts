@@ -102,7 +102,9 @@ export const MapsCloudService = {
         city: r.city,
         query: r.query,
         engine:
-          r.engine === 'google_search_gemini' || r.engine === 'serper' || r.engine === 'osm'
+          r.engine === 'google_search_gemini' ||
+          r.engine === 'serper' ||
+          r.engine === 'openstreetmap'
             ? r.engine
             : 'places_api',
         totalResults: r.total_results ?? (byReport.get(r.id)?.length || 0),
@@ -154,7 +156,7 @@ export const MapsCloudService = {
         .single();
 
       // Compatibility fallback if existing DB check constraint only allows places_api / google_search_gemini
-      if (repErr && (report.engine === 'serper' || report.engine === 'osm')) {
+      if (repErr && (report.engine === 'serper' || report.engine === 'openstreetmap')) {
         const retry = await client
           .from('maps_prospect_reports')
           .insert({
@@ -207,7 +209,11 @@ export const MapsCloudService = {
       }));
 
       if (rows.length > 0) {
-        await client.from('maps_prospects').insert(rows);
+        const { error: prospectsError } = await client.from('maps_prospects').insert(rows);
+        if (prospectsError) {
+          await client.from('maps_prospect_reports').delete().eq('id', insertedReport.id);
+          throw prospectsError;
+        }
       }
 
       const saved: MapsProspectReport = {

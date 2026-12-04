@@ -39,7 +39,7 @@ CREATE TABLE IF NOT EXISTS public.maps_prospect_reports (
   niche TEXT NOT NULL,
   city TEXT NOT NULL,
   query TEXT NOT NULL,
-  engine TEXT NOT NULL DEFAULT 'places_api' CHECK (engine IN ('places_api', 'serper', 'osm', 'google_search_gemini')),
+  engine TEXT NOT NULL DEFAULT 'places_api' CHECK (engine IN ('places_api', 'serper', 'google_search_gemini', 'openstreetmap')),
   total_results INTEGER NOT NULL DEFAULT 0,
   created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now())

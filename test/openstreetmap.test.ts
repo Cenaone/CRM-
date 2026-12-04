@@ -1,0 +1,34 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { buildOsmQuery, parseOsmResults, searchOpenStreetMap } from '../api/_openstreetmap.js';
+
+describe('OpenStreetMap search', () => {
+  it('restricts city and category, bounds output and rejects oversized input', () => {
+    const query = buildOsmQuery('Clínica Odontológica', 'São Paulo, SP', 999);
+    assert.ok(query.includes('BR-SP'));
+    assert.ok(query.includes('"amenity"="dentist"'));
+    assert.ok(query.includes('out center 20'));
+    assert.throws(() => buildOsmQuery('a'.repeat(101), 'Rio de Janeiro, RJ', 10));
+    const hostile = buildOsmQuery('x"];out;', 'Rio";out;, RJ', 5);
+    assert.ok(hostile.includes('\\"'));
+  });
+  it('preserves real contacts and leaves absent fields empty, sanitizes links and deduplicates', () => {
+    const entry = { type: 'node', id: 12, lat: -22.9, lon: -43.1, tags: { name: 'Clínica real', website: 'javascript:alert(1)', 'contact:instagram': 'https://www.instagram.com/clinic.real/' } };
+    const rows = parseOsmResults([entry,entry,{...entry,id:13,lat:999}], 'Odonto', 'Rio de Janeiro, RJ');
+    assert.equal(rows.length,1); assert.equal(rows[0].phone,''); assert.equal(rows[0].rating,undefined);
+    assert.equal(rows[0].socialHandle,'@clinic.real');
+    assert.ok(!rows[0].website.includes('javascript:'));
+    assert.equal(rows[0].googleMapsUrl,'https://www.openstreetmap.org/node/12');
+  });
+  it('calls only Overpass and reuses successful results without AI or Google APIs', async () => {
+    let calls = 0;
+    const fakeFetch = async (url: any, options: any) => {
+      calls++; assert.ok(String(url).startsWith('https://maps.vk.com/osm/tools/overpass/api/interpreter?data='));
+      assert.ok(options.headers['User-Agent'].includes('adleadcrm.vercel.app'));
+      return new Response(JSON.stringify({ elements: [{ type:'node', id:23, lat:-22.9, lon:-43.1, tags:{name:'Empresa real'} }] }), { status:200 });
+    };
+    const first = await searchOpenStreetMap('Padaria','Niterói, RJ',5,fakeFetch as typeof fetch);
+    const second = await searchOpenStreetMap('Padaria','Niterói, RJ',5,fakeFetch as typeof fetch);
+    assert.equal(calls,1); assert.deepEqual(first,second);
+  });
+});

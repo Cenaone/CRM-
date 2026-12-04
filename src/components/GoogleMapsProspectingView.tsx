@@ -47,7 +47,7 @@ declare global {
 const ENGINE_LABELS: Record<MapsSearchEngine, string> = {
   places_api: 'Google Places API (Oficial)',
   serper: 'Serper.dev (Google Maps)',
-  osm: 'OpenStreetMap (100% Grátis)',
+  openstreetmap: 'OpenStreetMap (100% Grátis)',
   google_search_gemini: 'Google Search (Gemini IA)',
 };
 
@@ -697,7 +697,7 @@ export const GoogleMapsProspectingView: React.FC<GoogleMapsProspectingViewProps>
                     <option value="auto">Automático (Melhor)</option>
                     <option value="serper">Serper Maps (2.500 grátis)</option>
                     <option value="places_api">Google Places (Oficial)</option>
-                    <option value="osm">OpenStreetMap (Grátis)</option>
+                    <option value="openstreetmap">OpenStreetMap (Grátis)</option>
                     <option value="google_search_gemini">Gemini Search (IA)</option>
                   </select>
                 </div>

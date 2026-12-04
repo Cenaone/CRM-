@@ -15,7 +15,7 @@ export interface MapsData {
   longitude?: number;
 }
 
-export type MapsSearchEngine = 'places_api' | 'serper' | 'osm' | 'google_search_gemini';
+export type MapsSearchEngine = 'places_api' | 'serper' | 'openstreetmap' | 'google_search_gemini';
 
 export interface MapsProspect {
   id: string;

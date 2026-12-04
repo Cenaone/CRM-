@@ -1,3 +1,4 @@
+import { searchOpenStreetMap, OsmError } from './_openstreetmap.js';
 import express, { Express, Request, Response, NextFunction } from 'express';
 import cookieParser from 'cookie-parser';
 import dns from 'node:dns/promises';
@@ -554,6 +555,7 @@ export function mountApiRoutes(
     const serperConfigured = Boolean(getSerperApiKey());
     res.json({
       status: 'ok',
+      mapsSearchProvider: 'openstreetmap',
       supabaseConfigured: isRealSupabaseConfigured,
       geminiConfigured: googleConfigured,
       googleTokenConfigured: googleConfigured,
@@ -1296,179 +1298,49 @@ Responda ESTRITAMENTE em formato JSON válido (sem texto extra fora do JSON):
     };
 
     const runOpenStreetMap = async () => {
-      const osmTags: Array<{ pattern: RegExp; filters: string[] }> = [
-        { pattern: /barbear|barber/i, filters: ['["shop"="hairdresser"]', '["shop"="barber"]'] },
-        { pattern: /dentist|odonto/i, filters: ['["amenity"="dentist"]', '["healthcare"="dentist"]'] },
-        { pattern: /est[eé]tica|sal[aã]o|beleza|manicur/i, filters: ['["shop"="beauty"]', '["shop"="hairdresser"]'] },
-        { pattern: /pet|veterin/i, filters: ['["shop"="pet"]', '["amenity"="veterinary"]'] },
-        { pattern: /advog|jur[ií]dic/i, filters: ['["office"="lawyer"]'] },
-        { pattern: /segur/i, filters: ['["office"="insurance"]'] },
-        { pattern: /nutri|cl[ií]nica|m[eé]dic|fisiot|psicol/i, filters: ['["amenity"="clinic"]', '["amenity"="doctors"]', '["healthcare"]'] },
-        { pattern: /academia|fitness|crossfit|pilates/i, filters: ['["leisure"="fitness_centre"]'] },
-        { pattern: /restaurante|pizz|hamburg|lanche|padaria|caf[eé]/i, filters: ['["amenity"="restaurant"]', '["amenity"="fast_food"]', '["amenity"="cafe"]', '["shop"="bakery"]'] },
-        { pattern: /oficina|mec[aâ]nic|auto/i, filters: ['["shop"="car_repair"]'] },
-        { pattern: /imobili/i, filters: ['["office"="estate_agent"]'] },
-        { pattern: /contab/i, filters: ['["office"="accountant"]'] },
-        { pattern: /farm[aá]cia|drogaria/i, filters: ['["amenity"="pharmacy"]'] },
-        { pattern: /hotel|pousada/i, filters: ['["tourism"="hotel"]', '["tourism"="guest_house"]'] },
-      ];
+      try {
+        const osmPlaces = await searchOpenStreetMap(
+          cleanNiche,
+          cleanCity,
+          onlyWithoutOwnSite ? 20 : targetCount
+        );
+        const mapped = osmPlaces.map((p) => ({
+          id: p.id,
+          googlePlaceId: p.id,
+          name: p.name,
+          category: p.category || cleanNiche,
+          phone: p.phone || '',
+          website: p.website || '',
+          socialHandle: p.socialHandle || '',
+          socialUrl: p.socialUrl || '',
+          address: p.address || cleanCity,
+          city: p.city || cleanCity,
+          rating: p.rating,
+          reviewsCount: p.reviewsCount ?? 0,
+          googleMapsUrl: p.googleMapsUrl,
+          latitude: p.latitude,
+          longitude: p.longitude,
+        }));
 
-      const nomRes = await withTimeout(
-        fetch(
-          `https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=br&limit=1&q=${encodeURIComponent(cleanCity)}`,
-          {
-            headers: {
-              'User-Agent': 'AdLeadCRM/1.0 (https://github.com/Cenaone/CRM-)',
-              'Accept-Language': 'pt-BR',
+        return {
+          engine: 'openstreetmap' as const,
+          data: await enrichAndFinalize(mapped),
+          sources: [
+            {
+              title: '© OpenStreetMap contributors · ODbL',
+              url: 'https://www.openstreetmap.org/copyright',
             },
-          }
-        ),
-        12000
-      );
-
-      const nomData: any = await nomRes.json().catch(() => []);
-      const bboxRaw = Array.isArray(nomData) ? nomData[0]?.boundingbox : null;
-      if (!Array.isArray(bboxRaw) || bboxRaw.length < 4) {
+          ],
+        };
+      } catch (err: any) {
+        if (err instanceof OsmError) {
+          throw new GoogleApiError(err.message, err.status);
+        }
         throw new GoogleApiError(
-          `Não foi possível localizar a cidade "${cleanCity}" no OpenStreetMap. Tente no formato "Cidade, UF".`,
-          404
+          'A busca no OpenStreetMap demorou ou está indisponível. Tente novamente em instantes.',
+          503
         );
       }
-
-      // Clamp bbox size slightly for very huge metropolitan bounds to keep Overpass fast
-      let [south, north, west, east] = bboxRaw.map(Number);
-      if (north - south > 0.6) {
-        const midLat = (north + south) / 2;
-        south = midLat - 0.3;
-        north = midLat + 0.3;
-      }
-      if (east - west > 0.6) {
-        const midLng = (east + west) / 2;
-        west = midLng - 0.3;
-        east = midLng + 0.3;
-      }
-      const box = `${south},${west},${north},${east}`;
-      const matched = osmTags.find((t) => t.pattern.test(cleanNiche));
-      const escapedTerm = cleanNiche.replace(/[\\".*+?^${}()|[\]]/g, '\\$&');
-      const clauses = matched
-        ? [
-            ...matched.filters.map((f) => `nwr${f}["name"](${box});`),
-            `nwr["name"~"${escapedTerm}",i](${box});`,
-          ]
-        : [`nwr["name"~"${escapedTerm}",i](${box});`];
-
-      const overpassQuery = `[out:json][timeout:18];(${clauses.join('')});out center 60;`;
-      const overpassEndpoints = [
-        'https://overpass-api.de/api/interpreter',
-        'https://overpass.kumi.systems/api/interpreter',
-      ];
-
-      let elements: any[] = [];
-      let lastOsmErr: any = null;
-
-      for (const endpoint of overpassEndpoints) {
-        try {
-          const ovRes = await withTimeout(
-            fetch(endpoint, {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/x-www-form-urlencoded',
-                'User-Agent': 'AdLeadCRM/1.0',
-              },
-              body: `data=${encodeURIComponent(overpassQuery)}`,
-            }),
-            20000
-          );
-          if (!ovRes.ok) throw new Error(`Overpass HTTP ${ovRes.status}`);
-          const ovJson: any = await ovRes.json().catch(() => ({}));
-          elements = Array.isArray(ovJson?.elements) ? ovJson.elements : [];
-          lastOsmErr = null;
-          break;
-        } catch (err) {
-          lastOsmErr = err;
-        }
-      }
-
-      if (lastOsmErr) {
-        throw new GoogleApiError(
-          `OpenStreetMap (Overpass) temporariamente indisponível: ${String(lastOsmErr?.message || lastOsmErr).slice(0, 120)}`,
-          502
-        );
-      }
-
-      const seenNames = new Set<string>();
-      const mapped = [];
-
-      for (const el of elements) {
-        const tags = el?.tags || {};
-        const name = String(tags.name || '').trim();
-        if (!name) continue;
-        const nameKey = name.toLowerCase();
-        if (seenNames.has(nameKey)) continue;
-        seenNames.add(nameKey);
-
-        const lat = typeof el.lat === 'number' ? el.lat : el.center?.lat;
-        const lng = typeof el.lon === 'number' ? el.lon : el.center?.lon;
-        const phone = String(
-          tags['contact:whatsapp'] || tags.phone || tags['contact:phone'] || ''
-        ).trim();
-        const website = String(tags.website || tags['contact:website'] || '').trim();
-        const igTag = String(tags['contact:instagram'] || tags.instagram || '').trim();
-        let socialHandle = '';
-        let socialUrl = '';
-        if (igTag) {
-          const fromUrl = extractInstagramFromUrl(igTag);
-          if (fromUrl.socialHandle) {
-            socialHandle = fromUrl.socialHandle;
-            socialUrl = fromUrl.socialUrl;
-          } else {
-            const clean = igTag.replace(/^@/, '').trim();
-            socialHandle = `@${clean}`;
-            socialUrl = `https://www.instagram.com/${clean}/`;
-          }
-        }
-
-        const addrParts = [
-          tags['addr:street'],
-          tags['addr:housenumber'],
-          tags['addr:suburb'],
-          tags['addr:city'] || cleanCity,
-        ].filter(Boolean);
-
-        mapped.push({
-          id: `osm-${el.type}-${el.id}`,
-          googlePlaceId: `osm:${el.type}:${el.id}`,
-          name,
-          category: String(
-            tags.amenity || tags.shop || tags.office || tags.healthcare || cleanNiche
-          ).trim(),
-          phone,
-          website,
-          socialHandle,
-          socialUrl,
-          address: addrParts.join(', ') || cleanCity,
-          city: String(tags['addr:city'] || cleanCity),
-          googleMapsUrl:
-            typeof lat === 'number' && typeof lng === 'number'
-              ? `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`
-              : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${name} ${cleanCity}`)}`,
-          latitude: typeof lat === 'number' ? lat : undefined,
-          longitude: typeof lng === 'number' ? lng : undefined,
-        });
-      }
-
-      // Prioritize businesses that have phone or website
-      mapped.sort((a, b) => {
-        const scoreA = (a.phone ? 2 : 0) + (a.website || a.socialHandle ? 1 : 0);
-        const scoreB = (b.phone ? 2 : 0) + (b.website || b.socialHandle ? 1 : 0);
-        return scoreB - scoreA;
-      });
-
-      return {
-        engine: 'osm' as const,
-        data: await enrichAndFinalize(mapped),
-        sources: [] as GroundingSource[],
-      };
     };
 
     const runGeminiSearch = async () => {
@@ -1547,7 +1419,6 @@ Responda ESTRITAMENTE em formato JSON válido:
     };
 
     try {
-      // Explicit provider selection
       if (requestedProvider === 'places_api') {
         const result = await runPlacesApi();
         if (result.data.length === 0) {
@@ -1568,11 +1439,11 @@ Responda ESTRITAMENTE em formato JSON válido:
         return res.json({ success: true, query: textQuery, ...result });
       }
 
-      if (requestedProvider === 'osm') {
+      if (requestedProvider === 'openstreetmap' || requestedProvider === 'osm') {
         const result = await runOpenStreetMap();
         if (result.data.length === 0) {
           return res.status(404).json({
-            error: `Nenhuma empresa encontrada no OpenStreetMap para "${textQuery}". Tente um nicho mais amplo (ex: "odontologia", "restaurante", "imobiliária") ou use Serper/Google Places.`,
+            error: `Nenhuma empresa encontrada no OpenStreetMap para "${textQuery}". Tente outra cidade/nicho ou use Serper/Google Places.`,
           });
         }
         return res.json({ success: true, query: textQuery, ...result });
