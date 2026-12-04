@@ -60,10 +60,11 @@ export async function searchOpenStreetMap(niche: string, city: string, count: nu
   if (pending || Date.now() < nextRequest) throw new OsmError('A busca pública está ocupada. Aguarde 10 segundos antes de tentar novamente.', 429);
   const job = (async () => {
     nextRequest = Date.now() + 10000;
-    const endpoint = process.env.OSM_OVERPASS_URL || 'https://overpass.private.coffee/api/interpreter';
+    const endpoint = process.env.OSM_OVERPASS_URL || 'https://maps.vk.com/osm/tools/overpass/api/interpreter';
     const response = await fetchImpl(`${endpoint}?data=${encodeURIComponent(query)}`, { headers: { 'Accept': 'application/json', 'User-Agent': 'AdLeadCRM/1.0 (+https://adleadcrm.vercel.app)' }, signal: AbortSignal.timeout(35000) });
     if (!response.ok) throw new OsmError(response.status === 429 ? 'O servidor público do OpenStreetMap atingiu o limite. Aguarde um minuto e tente novamente.' : 'O servidor público do OpenStreetMap está indisponível. Tente novamente em instantes.', response.status === 429 ? 429 : 503);
-    const body = await response.json();
+    let body: any;
+    try { body = await response.json(); } catch { throw new OsmError('O servidor público retornou uma resposta inválida. Tente novamente mais tarde.'); }
     if (body.remark || !Array.isArray(body.elements)) throw new OsmError('A consulta excedeu os recursos do servidor público. Tente outra cidade ou um segmento mais específico.');
     const data = parseOsmResults(body.elements, niche, city);
     if (cache.size >= 100) cache.delete(cache.keys().next().value!);
