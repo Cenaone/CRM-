@@ -361,13 +361,24 @@ function classifyGoogleError(err: any): GoogleApiError {
   );
 }
 
-function getCandidateModels(): string[] {
+function getCandidateModels(useGoogleSearch = false): string[] {
   const configured = cleanEnv(process.env.GEMINI_MODEL);
-  const candidates = [
-    configured || 'gemini-3.8-flash',
-    'gemini-3.5-flash-lite',
-    'gemini-2.5-flash-lite',
-  ];
+  // On Google AI Studio Free Tier, Grounding with Google Search is available on
+  // gemini-2.5-flash-lite (up to 500 RPD free), while Gemini 3.x grounding requires billing.
+  const defaults = useGoogleSearch
+    ? [
+        'gemini-2.5-flash-lite',
+        'gemini-3.8-flash',
+        'gemini-3.5-flash-lite',
+        'gemini-3.1-flash-lite',
+      ]
+    : [
+        'gemini-3.8-flash',
+        'gemini-3.5-flash-lite',
+        'gemini-3.1-flash-lite',
+        'gemini-2.5-flash-lite',
+      ];
+  const candidates = configured ? [configured, ...defaults] : defaults;
   return Array.from(new Set(candidates.filter(Boolean)));
 }
 
@@ -385,7 +396,7 @@ async function generateWithGoogleAI(options: {
     );
   }
 
-  const models = getCandidateModels();
+  const models = getCandidateModels(Boolean(options.useGoogleSearch));
   let lastError: any = null;
 
   for (const model of models) {
@@ -419,11 +430,15 @@ async function generateWithGoogleAI(options: {
     } catch (err: any) {
       lastError = err;
       const classified = classifyGoogleError(err);
-      // Do not retry other models when the API key itself is invalid or rate limited
-      if (classified.status === 401 || classified.status === 429) {
+      // Only abort immediately when the API key itself is invalid (401).
+      // On 429 (per-model quota / free-tier grounding restriction), continue trying other models!
+      if (classified.status === 401) {
         throw classified;
       }
-      console.warn(`Google Gemini call failed on model ${model}, trying fallback if available:`, err?.message || err);
+      console.warn(
+        `Google Gemini call failed on model ${model} (status ${classified.status}), trying next fallback:`,
+        err?.message || err
+      );
     }
   }
 
@@ -492,7 +507,8 @@ export function mountApiRoutes(
       googleTokenConfigured: googleConfigured,
       googleMapsConfigured: mapsConfigured,
       googleMapsBrowserConfigured: mapsBrowserConfigured,
-      geminiModel: getCandidateModels()[0],
+      geminiModel: getCandidateModels(false)[0],
+      geminiSearchModel: getCandidateModels(true)[0],
       timestamp: new Date().toISOString(),
     });
   });
