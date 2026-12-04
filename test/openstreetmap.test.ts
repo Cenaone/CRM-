@@ -23,12 +23,13 @@ describe('OpenStreetMap search', () => {
   it('calls only Overpass and reuses successful results without AI or Google APIs', async () => {
     let calls = 0;
     const fakeFetch = async (url: any, options: any) => {
-      calls++; assert.ok(String(url).startsWith('https://maps.vk.com/osm/tools/overpass/api/interpreter?data='));
+      calls++; if (calls === 1) return new Response('Unavailable', {status:503});
+      assert.ok(String(url).startsWith('https://overpass-api.de/api/interpreter?data='));
       assert.ok(options.headers['User-Agent'].includes('adleadcrm.vercel.app'));
       return new Response(JSON.stringify({ elements: [{ type:'node', id:23, lat:-22.9, lon:-43.1, tags:{name:'Empresa real'} }] }), { status:200 });
     };
     const first = await searchOpenStreetMap('Padaria','Niterói, RJ',5,fakeFetch as typeof fetch);
     const second = await searchOpenStreetMap('Padaria','Niterói, RJ',5,fakeFetch as typeof fetch);
-    assert.equal(calls,1); assert.deepEqual(first,second);
+    assert.equal(calls,2); assert.deepEqual(first,second);
   });
 });
