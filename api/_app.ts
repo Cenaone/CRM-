@@ -238,33 +238,79 @@ const IGNORED_IG_SEGMENTS = new Set([
   'directory',
 ]);
 
+function extractPhoneFromUrl(url?: string): string {
+  if (!url) return '';
+  const waDirect = url.match(/(?:wa\.me\/|whatsapp\.com\/send\?[^#]*phone=)\+?(\d{10,15})/i);
+  if (waDirect?.[1]) {
+    const digits = waDirect[1];
+    return digits.startsWith('55') ? `+${digits}` : `+55${digits}`;
+  }
+  return '';
+}
+
+function extractPhoneFromHtml(html: string): string {
+  const waMatch = html.match(
+    /(?:https?:\/\/)?(?:wa\.me\/|api\.whatsapp\.com\/send\?[^"'\s<>]*phone=|web\.whatsapp\.com\/send\?[^"'\s<>]*phone=)\+?(\d{10,15})/i
+  );
+  if (waMatch?.[1]) {
+    const digits = waMatch[1];
+    return digits.startsWith('55') ? `+${digits}` : `+55${digits}`;
+  }
+  const telMatch = html.match(/href=["']tel:([^"']{8,24})["']/i);
+  if (telMatch?.[1]) {
+    const cleaned = telMatch[1].replace(/[^\d+()\-\s]/g, '').trim();
+    if (cleaned.replace(/\D/g, '').length >= 10) return cleaned;
+  }
+  return '';
+}
+
 async function detectSocialFromWebsite(
   websiteUrl?: string
-): Promise<{ socialHandle: string; socialUrl: string }> {
-  if (!websiteUrl) return { socialHandle: '', socialUrl: '' };
-  const safeUrl = await isSafePublicUrl(websiteUrl);
-  if (!safeUrl) return { socialHandle: '', socialUrl: '' };
+): Promise<{ socialHandle: string; socialUrl: string; phone: string }> {
+  const directPhone = extractPhoneFromUrl(websiteUrl);
+  if (!websiteUrl) return { socialHandle: '', socialUrl: '', phone: '' };
+  let currentUrl = await isSafePublicUrl(websiteUrl);
+  if (!currentUrl) return { socialHandle: '', socialUrl: '', phone: directPhone };
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 2500);
+  const timer = setTimeout(() => controller.abort(), 3500);
 
   try {
-    const res = await fetch(safeUrl.toString(), {
-      method: 'GET',
-      redirect: 'manual',
-      signal: controller.signal,
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (compatible; AdLeadCRM/1.0)',
-        Accept: 'text/html',
-      },
-    });
-    if (!res.ok) return { socialHandle: '', socialUrl: '' };
-    const ct = res.headers.get('content-type') || '';
-    if (!ct.includes('text/html')) return { socialHandle: '', socialUrl: '' };
+    let res: globalThis.Response | null = null;
+    for (let hop = 0; hop < 3; hop++) {
+      res = await fetch(currentUrl.toString(), {
+        method: 'GET',
+        redirect: 'manual',
+        signal: controller.signal,
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+          Accept: 'text/html,application/xhtml+xml',
+        },
+      });
+      if (res.status >= 300 && res.status < 400) {
+        const loc = res.headers.get('location');
+        if (!loc) return { socialHandle: '', socialUrl: '', phone: directPhone };
+        const resolved = new URL(loc, currentUrl).toString();
+        const nextSafe = await isSafePublicUrl(resolved);
+        if (!nextSafe) return { socialHandle: '', socialUrl: '', phone: directPhone };
+        currentUrl = nextSafe;
+        continue;
+      }
+      break;
+    }
 
-    const html = (await res.text()).slice(0, 150000);
+    if (!res || !res.ok) return { socialHandle: '', socialUrl: '', phone: directPhone };
+    const ct = res.headers.get('content-type') || '';
+    if (!ct.includes('text/html') && !ct.includes('application/xhtml')) {
+      return { socialHandle: '', socialUrl: '', phone: directPhone };
+    }
+
+    const html = (await res.text()).slice(0, 180000);
+    const detectedPhone = directPhone || extractPhoneFromHtml(html);
+
     const igRegex =
-      /https?:\/\/(?:www\.)?instagram\.com\/([a-zA-Z0-9._]{2,30})(?:[/?#"'\s<]|$)/gi;
+      /(?:https?:\/\/)?(?:www\.)?(?:instagram\.com|instagr\.am)\/([a-zA-Z0-9._]{2,30})(?:[/?#"'\s<]|$)/gi;
     let match: RegExpExecArray | null;
     while ((match = igRegex.exec(html)) !== null) {
       const candidate = match[1].replace(/\/$/, '').trim();
@@ -272,12 +318,13 @@ async function detectSocialFromWebsite(
         return {
           socialHandle: `@${candidate}`,
           socialUrl: `https://www.instagram.com/${candidate}/`,
+          phone: detectedPhone,
         };
       }
     }
-    return { socialHandle: '', socialUrl: '' };
+    return { socialHandle: '', socialUrl: '', phone: detectedPhone };
   } catch {
-    return { socialHandle: '', socialUrl: '' };
+    return { socialHandle: '', socialUrl: '', phone: directPhone };
   } finally {
     clearTimeout(timer);
   }
@@ -1241,26 +1288,42 @@ Responda ESTRITAMENTE em formato JSON válido (sem texto extra fora do JSON):
 
       const socialResults = await Promise.all(
         sliced.map((p, idx) => {
+          const urlPhone = extractPhoneFromUrl(p.website);
           if (p.socialHandle) {
             const clean = p.socialHandle.startsWith('@') ? p.socialHandle : `@${p.socialHandle}`;
             return Promise.resolve({
               socialHandle: clean,
               socialUrl:
                 p.socialUrl || `https://www.instagram.com/${clean.replace(/^@/, '')}/`,
+              phone: urlPhone,
             });
           }
           const directIg = extractInstagramFromUrl(p.website);
-          if (directIg.socialHandle) return Promise.resolve(directIg);
+          if (directIg.socialHandle) {
+            return Promise.resolve({ ...directIg, phone: urlPhone });
+          }
 
-          if (enrichSocial && idx < 10 && hasOwnWebsite(p.website)) {
+          const skipFetchHost = /(^|\.)(instagram\.com|wa\.me|whatsapp\.com|facebook\.com|fb\.com)$/i;
+          let shouldFetch = false;
+          if (enrichSocial && idx < 12 && p.website) {
+            try {
+              const u = new URL(/^https?:\/\//i.test(p.website) ? p.website : `https://${p.website}`);
+              shouldFetch = !skipFetchHost.test(u.hostname);
+            } catch {
+              shouldFetch = false;
+            }
+          }
+
+          if (shouldFetch) {
             return detectSocialFromWebsite(p.website);
           }
-          return Promise.resolve({ socialHandle: '', socialUrl: '' });
+          return Promise.resolve({ socialHandle: '', socialUrl: '', phone: urlPhone });
         })
       );
 
       return sliced.map((p, idx) => ({
         ...p,
+        phone: p.phone || socialResults[idx]?.phone || '',
         hasOwnWebsite: hasOwnWebsite(p.website),
         socialHandle: socialResults[idx]?.socialHandle || '',
         socialUrl: socialResults[idx]?.socialUrl || '',
@@ -1432,7 +1495,7 @@ Responda ESTRITAMENTE em formato JSON válido (sem texto extra fora do JSON):
             googlePlaceId: placeId,
             name,
             category: String(p.category || cleanNiche).trim(),
-            phone: String(p.phoneNumber || '').trim(),
+            phone: String(p.phoneNumber || p.phone || '').trim(),
             website: String(p.website || '').trim(),
             address: String(p.address || '').trim(),
             city: cleanCity,
