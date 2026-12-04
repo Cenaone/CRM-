@@ -6,6 +6,8 @@ describe('OpenStreetMap search', () => {
   it('restricts city and category, bounds output and rejects oversized input', () => {
     const query = buildOsmQuery('Clínica Odontológica', 'São Paulo, SP', 999);
     assert.ok(query.includes('BR-SP'));
+    assert.ok(query.includes('[\"name\"=\"São Paulo\"]'));
+    assert.ok(!query.includes('name\"~\"^'));
     assert.ok(query.includes('"amenity"="dentist"'));
     assert.ok(query.includes('out center 20'));
     assert.throws(() => buildOsmQuery('a'.repeat(101), 'Rio de Janeiro, RJ', 10));
