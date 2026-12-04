@@ -60,12 +60,27 @@ export async function searchOpenStreetMap(niche: string, city: string, count: nu
   if (pending || Date.now() < nextRequest) throw new OsmError('A busca pública está ocupada. Aguarde 10 segundos antes de tentar novamente.', 429);
   const job = (async () => {
     nextRequest = Date.now() + 10000;
-    const endpoint = process.env.OSM_OVERPASS_URL || 'https://maps.vk.com/osm/tools/overpass/api/interpreter';
-    const response = await fetchImpl(`${endpoint}?data=${encodeURIComponent(query)}`, { headers: { 'Accept': 'application/json', 'User-Agent': 'AdLeadCRM/1.0 (+https://adleadcrm.vercel.app)' }, signal: AbortSignal.timeout(35000) });
-    if (!response.ok) throw new OsmError(response.status === 429 ? 'O servidor público do OpenStreetMap atingiu o limite. Aguarde um minuto e tente novamente.' : 'O servidor público do OpenStreetMap está indisponível. Tente novamente em instantes.', response.status === 429 ? 429 : 503);
+    const endpoints = process.env.OSM_OVERPASS_URL ? [process.env.OSM_OVERPASS_URL] : [
+      'https://maps.vk.com/osm/tools/overpass/api/interpreter',
+      'https://overpass-api.de/api/interpreter',
+      'https://overpass.private.coffee/api/interpreter',
+    ];
     let body: any;
-    try { body = await response.json(); } catch { throw new OsmError('O servidor público retornou uma resposta inválida. Tente novamente mais tarde.'); }
-    if (body.remark || !Array.isArray(body.elements)) throw new OsmError('A consulta excedeu os recursos do servidor público. Tente outra cidade ou um segmento mais específico.');
+    for (const endpoint of endpoints) {
+      try {
+        const response = await fetchImpl(`${endpoint}?data=${encodeURIComponent(query)}`, { headers: { 'Accept': 'application/json', 'User-Agent': 'AdLeadCRM/1.0 (+https://adleadcrm.vercel.app)' }, signal: AbortSignal.timeout(14000) });
+        if (response.status === 429) throw new OsmError('O servidor público do OpenStreetMap atingiu o limite. Aguarde um minuto e tente novamente.', 429);
+        if (!response.ok) { console.warn('OpenStreetMap provider HTTP', new URL(endpoint).hostname, response.status); continue; }
+        const candidate = await response.json();
+        if (candidate.remark || !Array.isArray(candidate.elements)) { console.warn('OpenStreetMap provider returned an incomplete result', new URL(endpoint).hostname); continue; }
+        body = candidate;
+        break;
+      } catch (error) {
+        if (error instanceof OsmError && error.status === 429) throw error;
+        console.warn('OpenStreetMap provider unavailable', new URL(endpoint).hostname);
+      }
+    }
+    if (!body) throw new OsmError('Os servidores públicos do OpenStreetMap estão temporariamente indisponíveis. Tente novamente em alguns minutos.');
     const data = parseOsmResults(body.elements, niche, city);
     if (cache.size >= 100) cache.delete(cache.keys().next().value!);
     cache.set(query, { expires: Date.now() + 15 * 60 * 1000, data });
