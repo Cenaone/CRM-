@@ -484,15 +484,15 @@ function getCandidateModels(useGoogleSearch = false): string[] {
   const defaults = useGoogleSearch
     ? [
         'gemini-2.5-flash-lite',
+        'gemini-2.5-flash',
         'gemini-3.8-flash',
         'gemini-3.5-flash-lite',
-        'gemini-3.1-flash-lite',
       ]
     : [
+        'gemini-2.5-flash',
+        'gemini-2.5-flash-lite',
         'gemini-3.8-flash',
         'gemini-3.5-flash-lite',
-        'gemini-3.1-flash-lite',
-        'gemini-2.5-flash-lite',
       ];
   const candidates = configured ? [configured, ...defaults] : defaults;
   return Array.from(new Set(candidates.filter(Boolean)));
@@ -1578,29 +1578,37 @@ Responda ESTRITAMENTE em formato JSON válido:
       }
 
       // Automatic smart cascade:
-      // When user drew an area on the map, prefer geocoded engines (Places -> Serper -> OpenStreetMap -> Gemini)
-      const autoOrder: Array<() => Promise<any>> = [];
-      if (mapsKey) autoOrder.push(runPlacesApi);
-      if (serperKey) autoOrder.push(runSerperMaps);
-      if (parsedArea) {
-        autoOrder.push(runOpenStreetMap);
-        if (geminiKey) autoOrder.push(runGeminiSearch);
-      } else {
-        if (geminiKey) autoOrder.push(runGeminiSearch);
-        autoOrder.push(runOpenStreetMap);
-      }
+      // Always prefer real geocoded map providers (Places -> Serper -> OpenStreetMap) before Gemini AI
+      const autoOrder: Array<{ name: string; run: () => Promise<any> }> = [];
+      if (mapsKey) autoOrder.push({ name: 'places_api', run: runPlacesApi });
+      if (serperKey) autoOrder.push({ name: 'serper', run: runSerperMaps });
+      autoOrder.push({ name: 'openstreetmap', run: runOpenStreetMap });
+      if (geminiKey) autoOrder.push({ name: 'google_search_gemini', run: runGeminiSearch });
 
       let lastErr: any = null;
-      for (const runner of autoOrder) {
+      let osmCompletedEmpty = false;
+      for (const providerStep of autoOrder) {
         try {
-          const result = await runner();
+          const result = await providerStep.run();
           if (result.data && result.data.length > 0) {
             return res.json({ success: true, query: textQuery, ...result });
           }
+          if (providerStep.name === 'openstreetmap') {
+            osmCompletedEmpty = true;
+          }
         } catch (err: any) {
           lastErr = err;
-          console.warn('Auto maps search provider failed, trying next provider:', err?.message || err);
+          console.warn(
+            `Auto maps search provider (${providerStep.name}) failed, trying next provider:`,
+            err?.message || err
+          );
         }
+      }
+
+      if (osmCompletedEmpty) {
+        return res.status(404).json({
+          error: `Nenhuma empresa encontrada no OpenStreetMap para "${textQuery}" nesta região. Tente ampliar o raio/zoom no mapa, testar outro segmento ou adicionar SERPER_API_KEY na Vercel (2.500 buscas grátis do Google Maps em serper.dev).`,
+        });
       }
 
       if (lastErr) {

@@ -46,7 +46,8 @@ export function buildOsmQuery(niche: string, city: string, count: number, area?:
       throw new OsmError('Coordenadas do círculo inválidas.', 400);
     }
     const radius = Math.min(25000, Math.max(200, Math.round(radiusMeters || 2000)));
-    return `[out:json][timeout:25][maxsize:33554432];(${filters.map(f => `nwr(around:${radius},${lat.toFixed(6)},${lng.toFixed(6)})${f}["name"];`).join('')});out center ${limit};`;
+    const spatialFilters = Array.from(new Set([...filters, `["name"~${quote(accented(niche.trim()))},i]`]));
+    return `[out:json][timeout:25][maxsize:33554432];(${spatialFilters.map(f => `nwr(around:${radius},${lat.toFixed(6)},${lng.toFixed(6)})${f}["name"];`).join('')});out center ${limit};`;
   }
 
   if (area?.type === 'bounds') {
@@ -61,7 +62,8 @@ export function buildOsmQuery(niche: string, city: string, count: number, area?:
       throw new OsmError('Aproxime um pouco mais o zoom ou desenhe uma área menor no mapa (máx. ~60 km) para buscar.', 400);
     }
     const bbox = `${south.toFixed(6)},${west.toFixed(6)},${north.toFixed(6)},${east.toFixed(6)}`;
-    return `[out:json][timeout:25][maxsize:33554432];(${filters.map(f => `nwr(${bbox})${f}["name"];`).join('')});out center ${limit};`;
+    const spatialFilters = Array.from(new Set([...filters, `["name"~${quote(accented(niche.trim()))},i]`]));
+    return `[out:json][timeout:25][maxsize:33554432];(${spatialFilters.map(f => `nwr(${bbox})${f}["name"];`).join('')});out center ${limit};`;
   }
 
   if (!city.trim() || city.length > 100) throw new OsmError('Informe o segmento e a cidade (até 100 caracteres).', 400);
@@ -88,6 +90,68 @@ export function parseOsmResults(elements: any[], niche: string, city: string): M
     const validHandle = /^[a-zA-Z0-9._]{1,30}$/.test(handle) ? handle : '';
     return [{ id: `osm-${e.type}-${e.id}`, name, category: niche, phone: String(t['contact:phone'] || t.phone || ''), website: safeWebsite(t['contact:website'] || t.website), socialHandle: validHandle ? `@${validHandle}` : '', socialUrl: validHandle ? `https://www.instagram.com/${validHandle}/` : '', address: [t['addr:street'],t['addr:housenumber'],t['addr:suburb'],t['addr:city']].filter(Boolean).join(', '), city: String(t['addr:city'] || city || 'Área selecionada'), latitude: lat, longitude: lon, googleMapsUrl: `https://www.openstreetmap.org/${e.type}/${e.id}`, importedToCrm: false }];
   });
+}
+
+async function searchPhotonFallback(
+  niche: string,
+  city: string,
+  count: number,
+  fetchImpl: typeof fetch,
+  area?: MapSearchArea
+): Promise<MapsProspect[]> {
+  const limit = Math.min(20, Math.max(1, Math.floor(count) || 15));
+  const params = new URLSearchParams({
+    q: area ? niche.trim() : `${niche.trim()} ${city.trim()}`,
+    limit: String(limit),
+  });
+
+  if (area?.type === 'bounds') {
+    params.set('bbox', `${area.west.toFixed(6)},${area.south.toFixed(6)},${area.east.toFixed(6)},${area.north.toFixed(6)}`);
+  } else if (area?.type === 'circle') {
+    const dLat = area.radiusMeters / 111320;
+    const dLng = area.radiusMeters / (111320 * Math.max(0.2, Math.cos((area.lat * Math.PI) / 180)));
+    params.set('lat', area.lat.toFixed(6));
+    params.set('lon', area.lng.toFixed(6));
+    params.set(
+      'bbox',
+      `${(area.lng - dLng).toFixed(6)},${(area.lat - dLat).toFixed(6)},${(area.lng + dLng).toFixed(6)},${(area.lat + dLat).toFixed(6)}`
+    );
+  }
+
+  const res = await fetchImpl(`https://photon.komoot.io/api/?${params.toString()}`, {
+    headers: {
+      Accept: 'application/json',
+      'User-Agent': 'AdLeadCRM/1.0 (+https://adleadcrm.vercel.app)',
+    },
+    signal: AbortSignal.timeout(9000),
+  });
+  if (!res.ok) return [];
+  const payload: any = await res.json().catch(() => ({}));
+  const features = Array.isArray(payload?.features) ? payload.features : [];
+  const typeMap: Record<string, string> = { N: 'node', W: 'way', R: 'relation' };
+
+  const elements = features
+    .filter((f: any) => f?.geometry?.coordinates?.length === 2 && f?.properties?.name)
+    .map((f: any) => {
+      const p = f.properties;
+      const [lon, lat] = f.geometry.coordinates;
+      const mappedType = typeMap[String(p.osm_type || 'N').toUpperCase()] || 'node';
+      return {
+        type: mappedType,
+        id: Number(p.osm_id) || Math.floor(Math.abs(lat * 1e6) + Math.abs(lon * 1e6)),
+        lat: Number(lat),
+        lon: Number(lon),
+        tags: {
+          name: String(p.name || '').trim(),
+          'addr:street': p.street || '',
+          'addr:housenumber': p.housenumber || '',
+          'addr:suburb': p.district || '',
+          'addr:city': p.city || city || '',
+        },
+      };
+    });
+
+  return parseOsmResults(elements, niche, city);
 }
 
 async function searchNominatimFallback(
@@ -164,9 +228,9 @@ let nextRequest = 0;
 export async function searchOpenStreetMap(niche: string, city: string, count: number, fetchImpl: typeof fetch = fetch, area?: MapSearchArea) {
   const query = buildOsmQuery(niche, city, count, area);
   const hit = cache.get(query); if (hit && hit.expires > Date.now()) return hit.data;
-  if (pending || Date.now() < nextRequest) throw new OsmError('A busca pública está ocupada. Aguarde 10 segundos antes de tentar novamente.', 429);
+  if (pending || Date.now() < nextRequest) throw new OsmError('A busca pública está ocupada. Aguarde 5 segundos antes de tentar novamente.', 429);
   const job = (async () => {
-    nextRequest = Date.now() + 5000;
+    nextRequest = Date.now() + 3000;
     const endpoints = process.env.OSM_OVERPASS_URL ? [process.env.OSM_OVERPASS_URL] : [
       'https://maps.vk.com/osm/tools/overpass/api/interpreter',
       'https://overpass-api.de/api/interpreter',
@@ -175,7 +239,7 @@ export async function searchOpenStreetMap(niche: string, city: string, count: nu
     let body: any;
     for (const endpoint of endpoints) {
       try {
-        const timeoutMs = endpoint.includes('maps.vk.com') ? 8000 : 14000;
+        const timeoutMs = endpoint.includes('maps.vk.com') ? 7000 : 12000;
         const response = await fetchImpl(`${endpoint}?data=${encodeURIComponent(query)}`, { headers: { 'Accept': 'application/json', 'User-Agent': 'AdLeadCRM/1.0 (+https://adleadcrm.vercel.app)' }, signal: AbortSignal.timeout(timeoutMs) });
         if (response.status === 429) { console.warn('OpenStreetMap provider rate limited', new URL(endpoint).hostname); continue; }
         if (!response.ok) { console.warn('OpenStreetMap provider HTTP', new URL(endpoint).hostname, response.status); continue; }
@@ -192,10 +256,16 @@ export async function searchOpenStreetMap(niche: string, city: string, count: nu
     let data: MapsProspect[] = body ? parseOsmResults(body.elements, niche, city) : [];
     if (data.length === 0) {
       try {
+        const photonData = await searchPhotonFallback(niche, city, count, fetchImpl, area);
+        if (photonData.length > 0) data = photonData;
+      } catch {
+        console.warn('OpenStreetMap Photon fallback unavailable');
+      }
+    }
+    if (data.length === 0) {
+      try {
         const nominatimData = await searchNominatimFallback(niche, city, count, fetchImpl, area);
-        if (nominatimData.length > 0) {
-          data = nominatimData;
-        }
+        if (nominatimData.length > 0) data = nominatimData;
       } catch {
         console.warn('OpenStreetMap Nominatim fallback unavailable');
       }
