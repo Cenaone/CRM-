@@ -58,6 +58,19 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
   const [selectedNiche, setSelectedNiche] = useState<string>('all');
   const [draggingLeadId, setDraggingLeadId] = useState<string | null>(null);
   const [dragOverStage, setDragOverStage] = useState<LeadStage | null>(null);
+  const boardScrollRef = React.useRef<HTMLDivElement | null>(null);
+  const stageColumnRefs = React.useRef<Record<string, HTMLDivElement | null>>({});
+
+  const scrollBoardBy = (delta: number) => {
+    boardScrollRef.current?.scrollBy({ left: delta, behavior: 'smooth' });
+  };
+
+  const scrollToStage = (stage: LeadStage) => {
+    const col = stageColumnRefs.current[stage];
+    if (col) {
+      col.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    }
+  };
 
   // Unique niches
   const niches = Array.from(new Set(leads.map((l) => l.niche || l.nicho).filter(Boolean))) as string[];
@@ -312,13 +325,56 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
 
       {/* Main Board Area */}
       {viewMode === 'kanban' ? (
-        <div className="space-y-2">
-          <div className="flex items-center justify-between text-[11px] text-slate-500 px-1">
-            <span>Arraste os cards entre as colunas ou use as setas para avançar a etapa</span>
-            <span className="hidden sm:inline">Role horizontalmente para ver todas as etapas →</span>
+        <div className="space-y-3">
+          {/* Stage Quick-Jump Bar + Horizontal Scroll Controls */}
+          <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-900/50 border border-slate-800/80 rounded-xl px-3 py-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {STAGES.map((stage) => {
+                const cfg = STAGE_CONFIG[stage];
+                const count = filteredLeads.filter((l) => l.stage === stage).length;
+                return (
+                  <button
+                    key={stage}
+                    type="button"
+                    onClick={() => scrollToStage(stage)}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-950/80 hover:bg-slate-800 border border-slate-800 hover:border-slate-700 text-[11px] font-semibold text-slate-300 hover:text-white transition-colors cursor-pointer"
+                  >
+                    <span className={`w-2 h-2 rounded-full ${cfg.dot}`} />
+                    <span>{cfg.label}</span>
+                    <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-slate-800 text-slate-300">
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => scrollBoardBy(-320)}
+                className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                title="Rolar funil para a esquerda"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Esquerda</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => scrollBoardBy(320)}
+                className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                title="Rolar funil para a direita"
+              >
+                <span className="hidden sm:inline">Direita</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
 
-          <div className="flex gap-4 overflow-x-auto pb-4 snap-x">
+          <div
+            ref={boardScrollRef}
+            className="flex gap-4 overflow-x-auto pb-4 px-1 scroll-smooth"
+          >
             {STAGES.map((stage) => {
               const stageConfig = STAGE_CONFIG[stage];
               const stageLeads = filteredLeads.filter((l) => l.stage === stage);
@@ -331,10 +387,13 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
               return (
                 <div
                   key={stage}
+                  ref={(el) => {
+                    stageColumnRefs.current[stage] = el;
+                  }}
                   onDragOver={(e) => handleDragOver(e, stage)}
                   onDragLeave={() => setDragOverStage((cur) => (cur === stage ? null : cur))}
                   onDrop={(e) => handleDrop(e, stage)}
-                  className={`w-[310px] sm:w-[325px] shrink-0 snap-start rounded-2xl flex flex-col min-h-[560px] max-h-[760px] overflow-hidden border transition-all ${
+                  className={`w-[285px] sm:w-[295px] shrink-0 rounded-2xl flex flex-col min-h-[540px] max-h-[760px] overflow-hidden border transition-all ${
                     isDropTarget
                       ? 'bg-emerald-950/25 border-emerald-500/70 ring-2 ring-emerald-500/30'
                       : 'bg-slate-900/65 border-slate-800/90'

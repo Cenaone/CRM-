@@ -1,11 +1,11 @@
 import { Lead, AdLibraryItem, MessageTemplate, WhatsAppConnection } from '../types';
 
 export const INITIAL_WHATSAPP_CONFIG: WhatsAppConnection = {
-  status: 'connected',
-  phoneNumber: '+55 11 99281-4420',
-  deviceModel: 'WhatsApp Web (Chrome / macOS)',
-  connectedAt: new Date(Date.now() - 3600000 * 24 * 3).toISOString(),
-  dailySentCount: 14,
+  status: 'disconnected',
+  phoneNumber: '',
+  deviceModel: 'Aguardando conexão',
+  connectedAt: null,
+  dailySentCount: 0,
   dailyLimit: 60,
   minDelaySeconds: 15,
   maxDelaySeconds: 40,

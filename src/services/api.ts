@@ -295,4 +295,49 @@ export const ApiService = {
       return '';
     }
   },
+
+  async getWhatsAppStatus(): Promise<{
+    configured: boolean;
+    provider: 'evolution' | 'zapi' | 'none';
+    status: 'connected' | 'connecting' | 'disconnected';
+    phoneNumber?: string;
+    instanceName?: string;
+    message?: string;
+  }> {
+    const headers = await getAuthHeaders();
+    const res = await fetch('/api/whatsapp/status', { method: 'GET', headers });
+    return parseApiResponse(res, 'Falha ao consultar status do WhatsApp');
+  },
+
+  async generateWhatsAppQr(): Promise<{
+    provider: 'evolution' | 'zapi';
+    status: 'connected' | 'connecting' | 'disconnected';
+    qrCodeDataUrl?: string;
+    pairingCode?: string;
+    phoneNumber?: string;
+    message?: string;
+  }> {
+    const headers = await getAuthHeaders();
+    const res = await fetch('/api/whatsapp/qr', { method: 'POST', headers });
+    return parseApiResponse(res, 'Falha ao gerar QR Code do WhatsApp');
+  },
+
+  async logoutWhatsApp(): Promise<{ success: boolean }> {
+    const headers = await getAuthHeaders();
+    const res = await fetch('/api/whatsapp/logout', { method: 'POST', headers });
+    return parseApiResponse(res, 'Falha ao desconectar WhatsApp');
+  },
+
+  async sendWhatsAppMessage(params: {
+    phone: string;
+    text: string;
+  }): Promise<{ success: boolean; provider?: string }> {
+    const headers = await getAuthHeaders();
+    const res = await fetch('/api/whatsapp/send', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(params),
+    });
+    return parseApiResponse(res, 'Falha ao enviar mensagem pelo WhatsApp');
+  },
 };

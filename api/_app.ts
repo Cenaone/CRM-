@@ -239,6 +239,103 @@ async function fetchMetaAdLibraryViaApify(adLibraryUrl: string, maxItems = 8): P
   }
 }
 
+export function getMetaAdLibraryToken(): string {
+  const key = cleanEnv(
+    process.env.META_AD_LIBRARY_TOKEN ||
+      process.env.META_ACCESS_TOKEN ||
+      process.env.FACEBOOK_ACCESS_TOKEN
+  );
+  if (!key || key.includes('your_meta') || key.includes('placeholder')) {
+    return '';
+  }
+  return key;
+}
+
+async function fetchOfficialMetaAdLibrary(params: {
+  searchTerms?: string;
+  pageIds?: string;
+  country?: string;
+  limit?: number;
+}): Promise<{ ads: any[]; adTypeUsed?: string; error?: string }> {
+  const token = getMetaAdLibraryToken();
+  if (!token) return { ads: [] };
+
+  const country = (params.country || 'BR').toUpperCase();
+  const limit = Math.min(20, Math.max(1, params.limit || 10));
+  const fields = [
+    'id',
+    'ad_creation_time',
+    'ad_delivery_start_time',
+    'ad_delivery_stop_time',
+    'ad_snapshot_url',
+    'ad_creative_bodies',
+    'ad_creative_link_titles',
+    'ad_creative_link_captions',
+    'page_id',
+    'page_name',
+    'publisher_platforms',
+    'spend',
+    'impressions',
+    'bylines',
+  ].join(',');
+
+  // Official Meta Graph API: try ALL first, then fall back to POLITICAL_AND_ISSUE_ADS for non-EU countries
+  const adTypes = ['ALL', 'POLITICAL_AND_ISSUE_ADS'];
+  let lastMetaError = '';
+
+  for (const adType of adTypes) {
+    const qs = new URLSearchParams({
+      access_token: token,
+      ad_reached_countries: JSON.stringify([country]),
+      ad_active_status: 'ACTIVE',
+      ad_type: adType,
+      fields,
+      limit: String(limit),
+    });
+    if (params.searchTerms) qs.set('search_terms', params.searchTerms);
+    if (params.pageIds) qs.set('search_page_ids', params.pageIds);
+
+    try {
+      const res = await withTimeout(
+        fetch(`https://graph.facebook.com/v21.0/ads_archive?${qs.toString()}`, {
+          headers: { Accept: 'application/json' },
+        }),
+        15000
+      );
+      const payload: any = await res.json().catch(() => ({}));
+      if (res.ok && Array.isArray(payload?.data)) {
+        return { ads: payload.data, adTypeUsed: adType };
+      }
+      lastMetaError = payload?.error?.message || `Meta Graph API HTTP ${res.status}`;
+    } catch (err: any) {
+      lastMetaError = err?.message || 'Erro de conexão com Meta Graph API';
+    }
+  }
+
+  return { ads: [], error: lastMetaError };
+}
+
+export function getWhatsAppGatewayConfig():
+  | { provider: 'evolution'; baseUrl: string; apiKey: string; instance: string }
+  | { provider: 'zapi'; instanceId: string; token: string; clientToken: string }
+  | { provider: 'none' } {
+  const evoUrl = cleanEnv(process.env.EVOLUTION_API_URL).replace(/\/+$/, '');
+  const evoKey = cleanEnv(process.env.EVOLUTION_API_KEY);
+  const evoInstance = cleanEnv(process.env.EVOLUTION_INSTANCE) || 'adleadcrm';
+  if (evoUrl && evoKey && /^https?:\/\//i.test(evoUrl)) {
+    return { provider: 'evolution', baseUrl: evoUrl, apiKey: evoKey, instance: evoInstance };
+  }
+
+  const zapiId = cleanEnv(process.env.ZAPI_INSTANCE_ID);
+  const zapiToken = cleanEnv(process.env.ZAPI_TOKEN);
+  const zapiClientToken = cleanEnv(process.env.ZAPI_CLIENT_TOKEN);
+  if (zapiId && zapiToken) {
+    return { provider: 'zapi', instanceId: zapiId, token: zapiToken, clientToken: zapiClientToken };
+  }
+
+  return { provider: 'none' };
+}
+
 const NON_OWN_WEBSITE_HOSTS =
   /(^|\.)(instagram\.com|wa\.me|whatsapp\.com|facebook\.com|fb\.com|fb\.me|linktr\.ee|linktree\.com|bio\.link|beacons\.ai|carrd\.co|taplink\.cc|lnk\.bio|msha\.ke|allmylinks\.com|bit\.ly|tinyurl\.com|cutt\.ly|tiktok\.com|youtube\.com|youtu\.be|ifood\.com\.br|anota\.ai|goomer\.app|booksy\.com|trinks\.com|canva\.site|sites\.google\.com|business\.site|wixsite\.com|linksinsta\.me|linkbio\.co|linkme\.bio|instabio\.cc)$/i;
 
@@ -786,6 +883,8 @@ export function mountApiRoutes(
     const mapsBrowserConfigured = Boolean(getPublicGoogleMapsApiKey());
     const serperConfigured = Boolean(getSerperApiKey());
     const apifyConfigured = Boolean(getApifyToken());
+    const metaAdLibraryConfigured = Boolean(getMetaAdLibraryToken());
+    const waGateway = getWhatsAppGatewayConfig();
     res.json({
       status: 'ok',
       mapsSearchProvider: 'openstreetmap',
@@ -796,6 +895,8 @@ export function mountApiRoutes(
       googleMapsBrowserConfigured: mapsBrowserConfigured,
       serperConfigured,
       apifyConfigured,
+      metaAdLibraryConfigured,
+      whatsAppGateway: waGateway.provider,
       osmAvailable: true,
       geminiModel: getCandidateModels(false)[0],
       geminiSearchModel: getCandidateModels(true)[0],
@@ -851,6 +952,300 @@ export function mountApiRoutes(
     });
   });
 
+  // Protected: Real WhatsApp Gateway Status (Evolution API v2 or Z-API)
+  app.get('/api/whatsapp/status', requireAuth, async (_req, res) => {
+    const gw = getWhatsAppGatewayConfig();
+    if (gw.provider === 'none') {
+      return res.json({
+        configured: false,
+        provider: 'none',
+        status: 'disconnected',
+      });
+    }
+
+    try {
+      if (gw.provider === 'evolution') {
+        const resp = await withTimeout(
+          fetch(`${gw.baseUrl}/instance/connectionState/${encodeURIComponent(gw.instance)}`, {
+            headers: { apikey: gw.apiKey, Accept: 'application/json' },
+          }),
+          10000
+        );
+        const data: any = await resp.json().catch(() => ({}));
+        const rawState = String(
+          data?.instance?.state || data?.state || (resp.status === 404 ? 'close' : '')
+        ).toLowerCase();
+        const status =
+          rawState === 'open'
+            ? 'connected'
+            : rawState === 'connecting'
+            ? 'connecting'
+            : 'disconnected';
+        return res.json({
+          configured: true,
+          provider: 'evolution',
+          status,
+          instanceName: gw.instance,
+          phoneNumber: data?.instance?.ownerJid
+            ? `+${String(data.instance.ownerJid).replace(/@.*/, '')}`
+            : '',
+        });
+      }
+
+      // Z-API status
+      const zHeaders: Record<string, string> = { Accept: 'application/json' };
+      if (gw.clientToken) zHeaders['Client-Token'] = gw.clientToken;
+      const resp = await withTimeout(
+        fetch(`https://api.z-api.io/instances/${gw.instanceId}/token/${gw.token}/status`, {
+          headers: zHeaders,
+        }),
+        10000
+      );
+      const data: any = await resp.json().catch(() => ({}));
+      return res.json({
+        configured: true,
+        provider: 'zapi',
+        status: data?.connected ? 'connected' : 'disconnected',
+        instanceName: gw.instanceId,
+        phoneNumber: data?.phone || '',
+      });
+    } catch (err: any) {
+      return res.status(502).json({
+        error: `Não foi possível consultar o gateway WhatsApp: ${err?.message || 'sem resposta'}`,
+      });
+    }
+  });
+
+  // Protected: Generate Real WhatsApp QR Code (Evolution API v2 or Z-API)
+  app.post('/api/whatsapp/qr', requireAuth, async (_req, res) => {
+    const gw = getWhatsAppGatewayConfig();
+    if (gw.provider === 'none') {
+      return res.status(503).json({
+        error:
+          'Gateway WhatsApp não configurado na Vercel. Adicione EVOLUTION_API_URL + EVOLUTION_API_KEY (+ EVOLUTION_INSTANCE) ou ZAPI_INSTANCE_ID + ZAPI_TOKEN nas variáveis de ambiente.',
+      });
+    }
+
+    try {
+      if (gw.provider === 'evolution') {
+        const headers = {
+          apikey: gw.apiKey,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        };
+
+        let connectRes = await withTimeout(
+          fetch(`${gw.baseUrl}/instance/connect/${encodeURIComponent(gw.instance)}`, {
+            method: 'GET',
+            headers,
+          }),
+          15000
+        );
+
+        // If instance does not exist yet in Evolution API, create it automatically
+        if (connectRes.status === 404) {
+          const createRes = await withTimeout(
+            fetch(`${gw.baseUrl}/instance/create`, {
+              method: 'POST',
+              headers,
+              body: JSON.stringify({
+                instanceName: gw.instance,
+                integration: 'WHATSAPP-BAILEYS',
+                qrcode: true,
+              }),
+            }),
+            15000
+          );
+          const created: any = await createRes.json().catch(() => ({}));
+          const createdQr = String(created?.qrcode?.base64 || created?.base64 || '').trim();
+          if (createdQr) {
+            return res.json({
+              provider: 'evolution',
+              status: 'connecting',
+              qrCodeDataUrl: createdQr.startsWith('data:image')
+                ? createdQr
+                : `data:image/png;base64,${createdQr}`,
+              pairingCode: String(created?.qrcode?.pairingCode || created?.pairingCode || '').trim(),
+            });
+          }
+          connectRes = await withTimeout(
+            fetch(`${gw.baseUrl}/instance/connect/${encodeURIComponent(gw.instance)}`, {
+              method: 'GET',
+              headers,
+            }),
+            15000
+          );
+        }
+
+        const data: any = await connectRes.json().catch(() => ({}));
+        if (!connectRes.ok) {
+          return res.status(502).json({
+            error:
+              data?.message ||
+              data?.error ||
+              `Evolution API retornou HTTP ${connectRes.status} ao gerar QR Code.`,
+          });
+        }
+
+        const state = String(data?.instance?.state || data?.state || '').toLowerCase();
+        if (state === 'open') {
+          return res.json({
+            provider: 'evolution',
+            status: 'connected',
+            phoneNumber: data?.instance?.ownerJid
+              ? `+${String(data.instance.ownerJid).replace(/@.*/, '')}`
+              : '',
+          });
+        }
+
+        const rawBase64 = String(data?.base64 || data?.qrcode?.base64 || '').trim();
+        const qrCodeDataUrl = rawBase64
+          ? rawBase64.startsWith('data:image')
+            ? rawBase64
+            : `data:image/png;base64,${rawBase64}`
+          : '';
+
+        return res.json({
+          provider: 'evolution',
+          status: 'connecting',
+          qrCodeDataUrl,
+          pairingCode: String(data?.pairingCode || data?.qrcode?.pairingCode || '').trim(),
+          message: qrCodeDataUrl
+            ? undefined
+            : 'Instância inicializando na Evolution API. Aguarde 3 segundos e clique em Atualizar QR.',
+        });
+      }
+
+      // Z-API QR Code
+      const zHeaders: Record<string, string> = { Accept: 'application/json' };
+      if (gw.clientToken) zHeaders['Client-Token'] = gw.clientToken;
+      const resp = await withTimeout(
+        fetch(`https://api.z-api.io/instances/${gw.instanceId}/token/${gw.token}/qr-code/image`, {
+          headers: zHeaders,
+        }),
+        15000
+      );
+      const data: any = await resp.json().catch(() => ({}));
+      if (data?.connected) {
+        return res.json({ provider: 'zapi', status: 'connected' });
+      }
+      const rawValue = String(data?.value || '').trim();
+      return res.json({
+        provider: 'zapi',
+        status: 'connecting',
+        qrCodeDataUrl: rawValue
+          ? rawValue.startsWith('data:image')
+            ? rawValue
+            : `data:image/png;base64,${rawValue}`
+          : '',
+      });
+    } catch (err: any) {
+      return res.status(502).json({
+        error: `Erro ao gerar QR Code no gateway WhatsApp: ${err?.message || 'falha de rede'}`,
+      });
+    }
+  });
+
+  // Protected: Disconnect WhatsApp Session
+  app.post('/api/whatsapp/logout', requireAuth, async (_req, res) => {
+    const gw = getWhatsAppGatewayConfig();
+    if (gw.provider === 'none') {
+      return res.json({ success: true });
+    }
+    try {
+      if (gw.provider === 'evolution') {
+        await withTimeout(
+          fetch(`${gw.baseUrl}/instance/logout/${encodeURIComponent(gw.instance)}`, {
+            method: 'DELETE',
+            headers: { apikey: gw.apiKey },
+          }),
+          10000
+        );
+      } else {
+        const zHeaders: Record<string, string> = {};
+        if (gw.clientToken) zHeaders['Client-Token'] = gw.clientToken;
+        await withTimeout(
+          fetch(`https://api.z-api.io/instances/${gw.instanceId}/token/${gw.token}/disconnect`, {
+            method: 'GET',
+            headers: zHeaders,
+          }),
+          10000
+        );
+      }
+      return res.json({ success: true });
+    } catch (err: any) {
+      return res.status(502).json({ error: err?.message || 'Falha ao desconectar WhatsApp.' });
+    }
+  });
+
+  // Protected: Send Real WhatsApp Text Message via Evolution API v2 or Z-API
+  app.post('/api/whatsapp/send', requireAuth, async (req, res) => {
+    const { phone, text } = req.body || {};
+    const cleanText = typeof text === 'string' ? text.trim() : '';
+    const digits = String(phone || '').replace(/\D/g, '');
+    const normalizedPhone = digits.length >= 10 && digits.length <= 11 ? `55${digits}` : digits;
+
+    if (!normalizedPhone || normalizedPhone.length < 10 || !cleanText) {
+      return res.status(400).json({ error: 'Telefone válido e texto da mensagem são obrigatórios.' });
+    }
+
+    const gw = getWhatsAppGatewayConfig();
+    if (gw.provider === 'none') {
+      return res.status(503).json({
+        error:
+          'Nenhum gateway WhatsApp (Evolution API ou Z-API) configurado na Vercel. Configure o gateway no botão WhatsApp para disparos automáticos.',
+      });
+    }
+
+    try {
+      if (gw.provider === 'evolution') {
+        const resp = await withTimeout(
+          fetch(`${gw.baseUrl}/message/sendText/${encodeURIComponent(gw.instance)}`, {
+            method: 'POST',
+            headers: {
+              apikey: gw.apiKey,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              number: normalizedPhone,
+              text: cleanText,
+            }),
+          }),
+          15000
+        );
+        const payload: any = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          return res.status(502).json({
+            error: payload?.message || `Evolution API retornou HTTP ${resp.status} ao enviar.`,
+          });
+        }
+        return res.json({ success: true, provider: 'evolution' });
+      }
+
+      const zHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (gw.clientToken) zHeaders['Client-Token'] = gw.clientToken;
+      const resp = await withTimeout(
+        fetch(`https://api.z-api.io/instances/${gw.instanceId}/token/${gw.token}/send-text`, {
+          method: 'POST',
+          headers: zHeaders,
+          body: JSON.stringify({ phone: normalizedPhone, message: cleanText }),
+        }),
+        15000
+      );
+      const payload: any = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        return res.status(502).json({
+          error: payload?.message || `Z-API retornou HTTP ${resp.status} ao enviar.`,
+        });
+      }
+      return res.json({ success: true, provider: 'zapi' });
+    } catch (err: any) {
+      return res.status(502).json({
+        error: `Erro ao enviar mensagem via WhatsApp: ${err?.message || 'falha de rede'}`,
+      });
+    }
+  });
+
   // Endpoint: Analyze Ad from Meta Ad Library URL / Brand / Copy (Apify + Serper Web + Gemini)
   app.post('/api/analyze-ad', requireAuth, async (req, res) => {
     const { url, rawText, brandName, niche } = req.body || {};
@@ -868,9 +1263,26 @@ export function mountApiRoutes(
     const inferredBrand = cleanBrandName || parsedMeta.searchQuery || '';
 
     try {
+      // 0. Official Meta Ad Library Graph API (if META_AD_LIBRARY_TOKEN is configured on Vercel)
+      let officialMetaAd: any = null;
+      if (getMetaAdLibraryToken() && (inferredBrand || parsedMeta.pageId)) {
+        const metaRes = await fetchOfficialMetaAdLibrary({
+          searchTerms: inferredBrand || undefined,
+          pageIds: parsedMeta.pageId || undefined,
+          country: parsedMeta.country || 'BR',
+          limit: 5,
+        });
+        if (metaRes.ads.length > 0) {
+          officialMetaAd =
+            (parsedMeta.adId
+              ? metaRes.ads.find((a: any) => String(a?.id) === parsedMeta.adId)
+              : null) || metaRes.ads[0];
+        }
+      }
+
       // 1. Optional real Meta Ad Library extraction via Apify (if APIFY_TOKEN configured)
-      let apifyAd: any = null;
-      if (parsedMeta.isMetaAdLibraryUrl && getApifyToken()) {
+      let apifyAd: any = officialMetaAd;
+      if (!apifyAd && parsedMeta.isMetaAdLibraryUrl && getApifyToken()) {
         const scraped = await fetchMetaAdLibraryViaApify(parsedMeta.normalizedUrl, 1);
         if (scraped.length > 0) apifyAd = scraped[0];
       }
@@ -890,7 +1302,9 @@ export function mountApiRoutes(
           apifyAd?.title ||
           ''
       ).trim();
-      const apifyStartMs = apifyAd?.startDate
+      const apifyStartMs = apifyAd?.ad_delivery_start_time
+        ? Date.parse(String(apifyAd.ad_delivery_start_time))
+        : apifyAd?.startDate
         ? Date.parse(String(apifyAd.startDate))
         : typeof apifyAd?.start_date === 'number'
         ? apifyAd.start_date * 1000
@@ -1070,7 +1484,95 @@ Responda ESTRITAMENTE em formato JSON válido (sem markdown fora do JSON):
     ];
 
     try {
-      // 1. Primary native Meta Ad Library scraper via Apify (if APIFY_TOKEN is set on Vercel)
+      // 0. Official Meta Ad Library Graph API (graph.facebook.com/v21.0/ads_archive)
+      if (getMetaAdLibraryToken() && (effectiveTerm || parsedMeta.pageId)) {
+        const metaResult = await fetchOfficialMetaAdLibrary({
+          searchTerms: parsedMeta.pageId ? undefined : effectiveTerm,
+          pageIds: parsedMeta.pageId || undefined,
+          country: parsedMeta.country || 'BR',
+          limit: 12,
+        });
+        if (metaResult.ads.length > 0) {
+          const formatted = metaResult.ads.slice(0, 12).map((item: any, idx: number) => {
+            const brand = String(item.page_name || item.bylines || 'Anunciante Meta').trim();
+            const bodyText = String(item.ad_creative_bodies?.[0] || '').trim();
+            const titleText = String(
+              item.ad_creative_link_titles?.[0] ||
+                item.ad_creative_link_captions?.[0] ||
+                bodyText.slice(0, 110) ||
+                `Anúncio ativo de ${brand}`
+            ).trim();
+            const startMs = item.ad_delivery_start_time
+              ? Date.parse(String(item.ad_delivery_start_time))
+              : item.ad_creation_time
+              ? Date.parse(String(item.ad_creation_time))
+              : 0;
+            const daysActive =
+              startMs > 0 ? Math.max(1, Math.round((Date.now() - startMs) / (24 * 3600 * 1000))) : 15;
+            const platformsRaw: string[] = Array.isArray(item.publisher_platforms)
+              ? item.publisher_platforms
+              : ['instagram', 'facebook'];
+            const spendRange =
+              item.spend?.lower_bound || item.spend?.upper_bound
+                ? `Investimento: ${item.spend.lower_bound || 0} - ${item.spend.upper_bound || '+'}`
+                : 'Meta Ad Library API Oficial';
+
+            return {
+              id: `ad-meta-api-${item.id || `${Date.now()}-${idx}`}`,
+              brandName: brand,
+              instagramHandle: `@${brand.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 22)}`,
+              pageName: brand,
+              pageCategory: cleanNiche || effectiveTerm || 'Meta Ads',
+              headline: titleText,
+              copy: bodyText || titleText,
+              mediaType: 'video' as const,
+              mediaThumbnail: thumbnails[idx % thumbnails.length],
+              startDate:
+                startMs > 0
+                  ? new Date(startMs).toISOString().slice(0, 10)
+                  : new Date().toISOString().slice(0, 10),
+              daysActive,
+              platforms: platformsRaw
+                .map((p) => String(p).toLowerCase())
+                .filter((p): p is 'instagram' | 'facebook' | 'messenger' =>
+                  ['instagram', 'facebook', 'messenger'].includes(p)
+                ),
+              estimatedSpend: spendRange,
+              hookAngle:
+                metaResult.adTypeUsed === 'POLITICAL_AND_ISSUE_ADS'
+                  ? 'Meta Ad Library API (Político/Social)'
+                  : 'Meta Ad Library API Oficial',
+              targetNiche: cleanNiche || effectiveTerm || 'Meta Ads',
+              adUrl:
+                item.ad_snapshot_url ||
+                (item.id
+                  ? `https://www.facebook.com/ads/library/?id=${item.id}`
+                  : `https://www.facebook.com/ads/library/?active_status=active&ad_type=all&country=BR&q=${encodeURIComponent(brand)}`),
+              weaknesses: [
+                'Oportunidade de otimizar triagem e velocidade de resposta no WhatsApp para cliques do anúncio',
+              ],
+              suggestedAngle: `Abordar destacando o anúncio oficial ativo há ${daysActive} dias na Meta.`,
+              suggestedPitch: `Olá equipe ${brand}! Vi o anúncio ativo de vocês na Biblioteca da Meta há ${daysActive} dias ("${titleText.slice(0, 60)}"). Vocês já usam triagem e follow-up rápido no WhatsApp para converter melhor esses contatos?`,
+            };
+          });
+
+          return res.json({
+            success: true,
+            engine: 'meta_ad_library_official',
+            sources: [
+              {
+                title: `Meta Ad Library API Oficial (${metaResult.adTypeUsed || 'ALL'})`,
+                url: parsedMeta.isMetaAdLibraryUrl
+                  ? parsedMeta.normalizedUrl
+                  : `https://www.facebook.com/ads/library/?active_status=active&ad_type=all&country=BR&q=${encodeURIComponent(effectiveTerm)}`,
+              },
+            ],
+            data: formatted,
+          });
+        }
+      }
+
+      // 1. Native Meta Ad Library scraper via Apify (if APIFY_TOKEN is set on Vercel)
       if (getApifyToken()) {
         const targetMetaUrl = parsedMeta.isMetaAdLibraryUrl
           ? parsedMeta.normalizedUrl

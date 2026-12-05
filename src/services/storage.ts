@@ -85,7 +85,14 @@ export const StorageService = {
   getWhatsAppConnection(): WhatsAppConnection {
     try {
       const data = localStorage.getItem(KEYS.WHATSAPP);
-      if (data) return JSON.parse(data);
+      if (data) {
+        const parsed = JSON.parse(data);
+        if (parsed && parsed.phoneNumber === '+55 11 99281-4420') {
+          this.saveWhatsAppConnection(INITIAL_WHATSAPP_CONFIG);
+          return INITIAL_WHATSAPP_CONFIG;
+        }
+        return parsed;
+      }
     } catch (e) {
       console.error('Error reading WhatsApp config:', e);
     }

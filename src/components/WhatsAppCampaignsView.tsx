@@ -24,6 +24,7 @@ import {
   WhatsAppConnection,
 } from '../types';
 import { renderMessageTemplate, formatRelativeDate } from '../utils/formatters';
+import { ApiService } from '../services/api';
 
 interface WhatsAppCampaignsViewProps {
   leads: Lead[];
@@ -136,39 +137,51 @@ export const WhatsAppCampaignsView: React.FC<WhatsAppCampaignsViewProps> = ({
           return prev - 1;
         }
 
-        // Trigger dispatch
+        // Trigger real dispatch via backend WhatsApp gateway
         const currentLead = queueLeads[currentLeadIndex];
         const template = templates.find((t) => t.id === activeCampaign.templateId) || templates[0];
         const formattedText = renderMessageTemplate(template.content, currentLead);
-
-        // Update lead in CRM
-        const updatedLead: Lead = {
-          ...currentLead,
-          stage: 'contacted',
-          lastContactAt: new Date().toISOString(),
-          messagesHistory: [
-            ...currentLead.messagesHistory,
-            {
-              id: `msg-camp-${Date.now()}`,
-              sender: 'user',
-              text: formattedText,
-              timestamp: new Date().toISOString(),
-              status: 'sent',
-            },
-          ],
-        };
-        onUpdateLead(updatedLead);
-
-        // Update log
         const timeStr = new Date().toLocaleTimeString();
-        setLogs((prev) => [
-          `[${timeStr}] ✓ Disparado para ${currentLead.name} (${currentLead.phone})`,
-          ...prev.slice(0, 40),
-        ]);
 
-        // Advance
+        void ApiService.sendWhatsAppMessage({
+          phone: currentLead.phone,
+          text: formattedText,
+        })
+          .then(() => {
+            const updatedLead: Lead = {
+              ...currentLead,
+              stage: 'contacted',
+              lastContactAt: new Date().toISOString(),
+              messagesHistory: [
+                ...currentLead.messagesHistory,
+                {
+                  id: `msg-camp-${Date.now()}`,
+                  sender: 'user',
+                  text: formattedText,
+                  timestamp: new Date().toISOString(),
+                  status: 'sent',
+                },
+              ],
+            };
+            onUpdateLead(updatedLead);
+            setLogs((prev) => [
+              `[${timeStr}] ✓ Enviado via WhatsApp para ${currentLead.name} (${currentLead.phone})`,
+              ...prev.slice(0, 40),
+            ]);
+            setActiveCampaign((c) => (c ? { ...c, sentCount: c.sentCount + 1 } : null));
+          })
+          .catch((err: any) => {
+            setLogs((prev) => [
+              `[${timeStr}] ✗ Falha ao enviar para ${currentLead.name}: ${
+                err?.message || 'Gateway não conectado'
+              }`,
+              ...prev.slice(0, 40),
+            ]);
+            setIsRunning(false);
+          });
+
+        // Advance queue index
         setCurrentLeadIndex((idx) => idx + 1);
-        setActiveCampaign((c) => (c ? { ...c, sentCount: c.sentCount + 1 } : null));
 
         // Randomize delay with anti-ban variance (+/- 4s)
         const variance = Math.floor(Math.random() * 8) - 4;
